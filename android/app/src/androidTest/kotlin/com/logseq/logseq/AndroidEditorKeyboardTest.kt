@@ -20,6 +20,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -30,17 +33,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
 import dev.lui.LuiBackend
 import dev.lui.LuiEvent
+import kotlinx.coroutines.awaitCancellation
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -48,6 +58,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class AndroidEditorKeyboardTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
@@ -580,8 +591,156 @@ class AndroidEditorKeyboardTest {
 
         ui.runOnIdle { assertTrue(connection.commitText("c", 1)) }
         ui.waitForIdle()
+        ui.waitUntil(3_000) { editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "acb" }
         editor.assertTextEquals("acb")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
+    }
+
+    @Test fun typingThrottleSemanticsSelectionOpensSelectionToolbar() {
+        val registry = logseqExtensionRegistry()
+        backend = LuiBackend(onEvent = { events.add(it) }, extensions = registry)
+        val ops = JSONArray().put(JSONObject().put("op", "create-node").put("id", 1).put("kind", "root"))
+            .put(JSONObject().put("op", "create-extension").put("id", 2).put("identifier", "outliner-editor")
+                .put("fingerprint", registry.registration("outliner-editor")!!.fingerprint))
+            .put(JSONObject().put("op", "insert-child").put("parent", 1).put("child", 2).put("index", 0))
+        mapOf("block-id" to "keyboard-block", "title" to "hello world", "caret-utf16-offset" to 11,
+            "selection-revision" to 0, "focus-enabled" to true, "completion-active" to false, "input-policy" to "{}").forEach { (name, value) ->
+            ops.put(JSONObject().put("op", "set-extension-prop").put("id", 2).put("property", name).put("value", value))
+        }
+        assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString()))
+
+        val toolbarShows = AtomicInteger(0)
+        val trackingContextMenuProvider = object : TextContextMenuProvider {
+            override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                toolbarShows.incrementAndGet()
+                awaitCancellation()
+            }
+        }
+        val trackingToolbar = object : TextToolbar {
+            override var status: TextToolbarStatus = TextToolbarStatus.Hidden
+            override fun showMenu(
+                rect: Rect,
+                onCopyRequested: (() -> Unit)?,
+                onPasteRequested: (() -> Unit)?,
+                onCutRequested: (() -> Unit)?,
+                onSelectAllRequested: (() -> Unit)?,
+            ) {
+                status = TextToolbarStatus.Shown
+                toolbarShows.incrementAndGet()
+            }
+
+            override fun hide() {
+                status = TextToolbarStatus.Hidden
+            }
+        }
+        ui.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(
+                    LocalEditorAppearance provides EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250),
+                    LocalTextContextMenuToolbarProvider provides trackingContextMenuProvider,
+                    LocalTextToolbar provides trackingToolbar,
+                ) {
+                    backend.Content(1)
+                }
+            }
+        }
+
+        val editor = ui.onNodeWithTag("field.outliner.block.keyboard-block").assertIsFocused()
+        editor.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(0, 5, false)) }
+        ui.waitForIdle()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, 5)))
+        ui.waitUntil(3_000) { toolbarShows.get() > 0 }
+
+        // Also verify non-collapsed accessibility SetSelection opens the toolbar while buffered characters flush.
+        acknowledge("toolbar-buffered-block", "", 0, selectionRevision = 1)
+        val bufferedEditor = ui.onNodeWithTag("field.outliner.block.toolbar-buffered-block").assertIsFocused()
+        val bufferedConnection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(bufferedConnection.commitText("a", 1))
+            assertTrue(bufferedConnection.commitText("b", 1))
+        }
+        assertEquals("a", bufferedEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        toolbarShows.set(0)
+        bufferedEditor.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(0, 1, false)) }
+        ui.waitForIdle()
+        bufferedEditor.assertTextEquals("ab")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, 1)))
+        ui.waitUntil(3_000) { toolbarShows.get() > 0 }
+    }
+
+    @Test fun typingThrottleSemanticsSelectionPreservesActiveComposition() {
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+
+        ui.runOnIdle { assertTrue(connection.setComposingText("ni", 1)) }
+        editor.assertTextEquals("ni")
+
+        editor.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(1, 1, false)) }
+        ui.waitForIdle()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(1)))
+
+        ui.runOnIdle { assertTrue(connection.setComposingText("nih", 1)) }
+        ui.waitForIdle()
+        editor.assertTextEquals("nih")
+    }
+
+    @Test fun typingThrottleSemanticsSelectionClampsToHandoffPrefix() {
+        val (next, typingConnection) = beginNextBlockComposition(
+            appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250),
+        )
+        // Untransformed caret inside the composing suffix (past 5-char retained prefix "Hello")
+        // keeps the handoff composition intact (TextCompositionRange is reported in InputText coordinates).
+        next.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(6, 6, true)) }
+        ui.waitForIdle()
+        next.assertTextEquals("ni")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(1)))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextCompositionRange, TextRange(5, 7)))
+
+        ui.runOnIdle { assertTrue(typingConnection.setComposingText("nih", 1)) }
+        ui.waitForIdle()
+        next.assertTextEquals("nih")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextCompositionRange, TextRange(5, 8)))
+
+        // Untransformed selection overlapping the retained prefix is clamped by inputTransformation
+        // to the handoff boundary (5..6 -> visible 0..1), never selecting into "Hello".
+        next.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(0, 6, true)) }
+        ui.waitForIdle()
+        next.assertTextEquals("nih")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, 1)))
+
+        val connection = inputConnection()
+        ui.runOnIdle { assertTrue(connection.commitText("X", 1)) }
+        ui.waitForIdle()
+        next.assertTextEquals("Xih")
+    }
+
+    @Test fun typingThrottleSemanticsInsertTextAndSetTextHandleBufferedText() {
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+
+        ui.runOnIdle {
+            assertTrue(connection.commitText("a", 1))
+            assertTrue(connection.commitText("b", 1))
+        }
+        assertEquals("a", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+        editor.performSemanticsAction(SemanticsActions.InsertTextAtCursor) { assertTrue(it(AnnotatedString("c"))) }
+        ui.waitForIdle()
+        editor.assertTextEquals("abc")
+
+        acknowledge("settext-block", "", 0, selectionRevision = 1)
+        val setTextEditor = ui.onNodeWithTag("field.outliner.block.settext-block").assertIsFocused()
+        val setTextConnection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(setTextConnection.commitText("a", 1))
+            assertTrue(setTextConnection.commitText("b", 1))
+        }
+        assertEquals("a", setTextEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+        setTextEditor.performSemanticsAction(SemanticsActions.SetText) { assertTrue(it(AnnotatedString("a"))) }
+        Thread.sleep(400)
+        ui.waitForIdle()
+        setTextEditor.assertTextEquals("a")
     }
 
     @Test fun typingThrottleHardwareKeyBurstDeadKeyFocusLossAndSwitchOff() {
@@ -742,8 +901,10 @@ class AndroidEditorKeyboardTest {
         } }
     }
 
-    private fun beginNextBlockComposition(): Pair<SemanticsNodeInteraction, InputConnection> {
-        val editor = render("")
+    private fun beginNextBlockComposition(
+        appearance: EditorAppearance = EditorAppearance(),
+    ): Pair<SemanticsNodeInteraction, InputConnection> {
+        val editor = render("", appearance = appearance)
         val connection = inputConnection()
         ui.runOnIdle { assertTrue(connection.commitText("Hello", 1)) }
         editor.assertTextEquals("Hello")

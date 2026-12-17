@@ -81,8 +81,15 @@ import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.insertTextAtCursor
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.pasteText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setSelection
+import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -1192,46 +1199,71 @@ internal fun OutlinerEditor(
             .testTag("field.outliner.block.$visibleBlockId")
             .semantics {
                 testTagsAsResourceId = true
-                if (cursorAppearance.typingRedrawThrottle != TypingRedrawThrottle.Off) {
-                    setSelection { start, end, relativeToOriginalText ->
-                        if (!focusEnabled) return@setSelection false
-                        val prefix = if (!relativeToOriginalText && hideHandoffPrefix.value) nativeValue.prefix.length else 0
-                        val visibleLength = (fieldState.text.length - prefix).coerceAtLeast(0)
-                        if (minOf(start, end) < 0 || maxOf(start, end) > visibleLength) return@setSelection false
-                        val rawStart = start + prefix
-                        val rawEnd = end + prefix
-                        if (typingThrottle.hasPending) {
+                val config = this as? SemanticsConfiguration
+                if (config != null && cursorAppearance.typingRedrawThrottle != TypingRedrawThrottle.Off) {
+                    config.getOrNull(SemanticsActions.SetSelection)?.let { existing ->
+                        val delegate = existing.action ?: return@let
+                        setSelection(existing.label) { start, end, relativeToOriginalText ->
+                            if (!typingThrottle.hasPending) {
+                                val handled = delegate(start, end, relativeToOriginalText)
+                                if (handled) typingThrottle.resetWindow()
+                                return@setSelection handled
+                            }
+                            if (!focusEnabled) return@setSelection false
+                            val preFlushLength = fieldState.text.length
+                            if (minOf(start, end) < 0 || maxOf(start, end) > preFlushLength) return@setSelection false
                             cancelThrottleTimer()
                             val drained = typingThrottle.flush(resetWindow = true)
-                            if (drained != null) {
-                                val anchor = (drained.anchorOffset ?: fieldState.selection.start).coerceIn(0, fieldState.text.length)
-                                committingBuffered = true
-                                try {
-                                    fieldState.edit {
-                                        if (drained.anchorText == null || asCharSequence().contentEquals(drained.anchorText)) {
-                                            replace(anchor, anchor, drained.text)
-                                            selection = adjustSelectionAfterAnchorInsert(
-                                                selection = TextRange(rawStart, rawEnd),
-                                                anchor = anchor,
-                                                insertedLength = drained.text.length,
-                                                newLength = length,
-                                            )
-                                        } else {
-                                            selection = TextRange(rawStart.coerceIn(0, length), rawEnd.coerceIn(0, length))
-                                        }
-                                    }
-                                } finally {
-                                    committingBuffered = false
-                                }
-                                return@setSelection true
+                            if (drained == null) return@setSelection delegate(start, end, relativeToOriginalText)
+                            val anchor = (drained.anchorOffset ?: fieldState.selection.start).coerceIn(0, preFlushLength)
+                            commitBufferedText(drained.text, drained.anchorOffset, drained.anchorText)
+                            val insertedLength = (fieldState.text.length - preFlushLength).coerceAtLeast(0)
+                            val adjusted = adjustSelectionAfterAnchorInsert(
+                                selection = TextRange(start, end),
+                                anchor = anchor,
+                                insertedLength = insertedLength,
+                                newLength = fieldState.text.length,
+                            )
+                            delegate(adjusted.start, adjusted.end, relativeToOriginalText)
+                        }
+                    }
+                    config.getOrNull(SemanticsActions.SetText)?.let { existing ->
+                        val delegate = existing.action ?: return@let
+                        setText(existing.label) { text ->
+                            val handled = delegate(text)
+                            if (handled) {
+                                cancelThrottleTimer()
+                                typingThrottle.discard(resetWindow = true)
                             }
+                            handled
                         }
-                        typingThrottle.resetWindow()
-                        val target = TextRange(rawStart, rawEnd)
-                        if (fieldState.selection != target) {
-                            fieldState.edit { selection = target }
+                    }
+                    config.getOrNull(SemanticsActions.InsertTextAtCursor)?.let { existing ->
+                        val delegate = existing.action ?: return@let
+                        insertTextAtCursor(existing.label) { text ->
+                            if (typingThrottle.hasPending && focusEnabled) flushTypingThrottle(resetWindow = true)
+                            val handled = delegate(text)
+                            if (handled) typingThrottle.resetWindow()
+                            handled
                         }
-                        true
+                    }
+                    config.getOrNull(SemanticsActions.PasteText)?.let { existing ->
+                        val delegate = existing.action ?: return@let
+                        pasteText(existing.label) {
+                            if (typingThrottle.hasPending && focusEnabled) flushTypingThrottle(resetWindow = true)
+                            val handled = delegate()
+                            if (handled) typingThrottle.resetWindow()
+                            handled
+                        }
+                    }
+                    config.getOrNull(SemanticsActions.OnLongClick)?.let { existing ->
+                        val delegate = existing.action ?: return@let
+                        onLongClick(existing.label) {
+                            if (typingThrottle.hasPending && focusEnabled) flushTypingThrottle(resetWindow = true)
+                            val handled = delegate()
+                            if (handled) typingThrottle.resetWindow()
+                            handled
+                        }
                     }
                 }
             }
