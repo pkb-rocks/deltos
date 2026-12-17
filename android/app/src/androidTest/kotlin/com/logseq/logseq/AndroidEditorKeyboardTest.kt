@@ -5,24 +5,36 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.text.TextUtils
+import android.view.KeyCharacterMap
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
 import dev.lui.LuiBackend
@@ -453,6 +465,196 @@ class AndroidEditorKeyboardTest {
             assertTrue(connection.commitText("\n", 1))
         }
         assertSplit("abxy/12")
+    }
+
+    @Test fun typingThrottleVirtualReadsAndCursorCapsModeDoNotFlushBufferedText() {
+        val allCaps = TextUtils.CAP_MODE_CHARACTERS or TextUtils.CAP_MODE_WORDS or TextUtils.CAP_MODE_SENTENCES
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+
+        ui.runOnIdle {
+            assertTrue(connection.commitText("H", 1))
+            assertTrue(connection.commitText("i", 1))
+            assertTrue(connection.commitText(".", 1))
+            assertTrue(connection.commitText(" ", 1))
+        }
+        // Physical field must still hold only the leading character before virtual reads.
+        assertEquals("H", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+        ui.runOnIdle {
+            assertEquals("Hi. ", connection.getTextBeforeCursor(10, 0)?.toString())
+            assertNull(connection.getSelectedText(0))
+            val extracted = connection.getExtractedText(ExtractedTextRequest(), 0)
+            assertEquals("Hi. ", extracted?.text?.toString())
+            assertEquals(4, extracted?.selectionStart)
+            assertEquals(4, extracted?.selectionEnd)
+            if (Build.VERSION.SDK_INT >= 31) {
+                val surrounding = connection.getSurroundingText(10, 10, 0)
+                assertEquals("Hi. ", surrounding?.text?.toString())
+                assertEquals(4, surrounding?.selectionStart)
+                assertEquals(4, surrounding?.selectionEnd)
+            }
+            assertEquals(TextUtils.CAP_MODE_SENTENCES, connection.getCursorCapsMode(allCaps))
+        }
+        // None of the virtual IME reads may flush the buffered characters.
+        assertEquals("H", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+        ui.waitUntil(3_000) { editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "Hi. " }
+        editor.assertTextEquals("Hi. ")
+
+        // Code block uses KeyboardCapitalization.None -> virtual getCursorCapsMode returns 0 without flushing.
+        val codeEditor = render(
+            "",
+            inputPolicy = """{"code":true,"multiline":true}""",
+            appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250),
+        )
+        val codeConnection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(codeConnection.commitText("H", 1))
+            assertTrue(codeConnection.commitText("i", 1))
+            assertTrue(codeConnection.commitText(".", 1))
+            assertTrue(codeConnection.commitText(" ", 1))
+        }
+        assertEquals("H", codeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        ui.runOnIdle {
+            assertEquals(0, codeConnection.getCursorCapsMode(allCaps))
+            assertEquals("Hi. ", codeConnection.getTextBeforeCursor(10, 0)?.toString())
+        }
+        assertEquals("H", codeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        ui.waitUntil(3_000) { codeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "Hi. " }
+    }
+
+    @Test fun typingThrottleTouchTapBeforeCommittedTextFlushesAndPlacesCaretAtStart() {
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(connection.commitText("a", 1))
+            assertTrue(connection.commitText("b", 1))
+        }
+        assertEquals("a", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+        // Tap at the leading edge before 'a': PointerEventPass.Initial flushes "b" first so text is "ab" and caret lands at 0.
+        editor.performTouchInput { click(Offset(1f, centerY)) }
+        ui.waitForIdle()
+        editor.assertTextEquals("ab")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0)))
+    }
+
+    @Test fun typingThrottleSemanticsSetSelectionPreservesBufferedTextAndSelection() {
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+
+        // Collapsed accessibility SetSelection(0, 0) while "b" is buffered after "a".
+        ui.runOnIdle {
+            assertTrue(connection.commitText("a", 1))
+            assertTrue(connection.commitText("b", 1))
+        }
+        assertEquals("a", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        editor.performTextInputSelection(TextRange(0))
+        ui.waitForIdle()
+        editor.assertTextEquals("ab")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0)))
+
+        // Non-collapsed accessibility SetSelection(0, 1) selecting "a" while "b" is buffered after "a".
+        acknowledge("selection-range-block", "", 0, selectionRevision = 1)
+        val rangeEditor = ui.onNodeWithTag("field.outliner.block.selection-range-block").assertIsFocused()
+        val rangeConnection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(rangeConnection.commitText("a", 1))
+            assertTrue(rangeConnection.commitText("b", 1))
+        }
+        assertEquals("a", rangeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        rangeEditor.performTextInputSelection(TextRange(0, 1))
+        ui.waitForIdle()
+        rangeEditor.assertTextEquals("ab")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, 1)))
+    }
+
+    @Test fun typingThrottleHardwareKeyBurstDeadKeyFocusLossAndSwitchOff() {
+        val registry = logseqExtensionRegistry()
+        backend = LuiBackend(onEvent = { events.add(it) }, extensions = registry)
+        val ops = JSONArray().put(JSONObject().put("op", "create-node").put("id", 1).put("kind", "root"))
+            .put(JSONObject().put("op", "create-extension").put("id", 2).put("identifier", "outliner-editor")
+                .put("fingerprint", registry.registration("outliner-editor")!!.fingerprint))
+            .put(JSONObject().put("op", "insert-child").put("parent", 1).put("child", 2).put("index", 0))
+        mapOf("block-id" to "hw-block", "title" to "", "caret-utf16-offset" to 0,
+            "selection-revision" to 0, "focus-enabled" to true, "completion-active" to false, "input-policy" to "{}").forEach { (name, value) ->
+            ops.put(JSONObject().put("op", "set-extension-prop").put("id", 2).put("property", name).put("value", value))
+        }
+        assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString()))
+
+        var appearance by mutableStateOf(EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        ui.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(LocalEditorAppearance provides appearance) {
+                    Column {
+                        backend.Content(1)
+                        Box(Modifier.size(16.dp).testTag("throttle.focus-sink").focusable())
+                    }
+                }
+            }
+        }
+        val editor = ui.onNodeWithTag("field.outliner.block.hw-block").assertIsFocused()
+
+        fun dispatchHardwareKey(view: View, keyCode: Int) {
+            view.dispatchKeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, keyCode))
+            view.dispatchKeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, keyCode))
+        }
+
+        // 1. Direct hardware KeyEvent burst: first key commits immediately, rest buffer until trailing timer.
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_A)
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_B)
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_C)
+        }
+        assertEquals("a", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        ui.waitUntil(3_000) { editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "abc" }
+
+        // 2. Dead key mid-burst flushes buffered text synchronously and lets the dead-key sequence pass through.
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_D)
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_E)
+            val acuteDeadKey = KeyCharacterMap.COMBINING_ACCENT or 0x00B4
+            val deadDown = object : AndroidKeyEvent(ACTION_DOWN, KEYCODE_UNKNOWN) {
+                override fun getUnicodeChar(): Int = acuteDeadKey
+                override fun getUnicodeChar(metaState: Int): Int = acuteDeadKey
+            }
+            view.dispatchKeyEvent(deadDown)
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_E)
+        }
+        ui.waitForIdle()
+        val afterDeadKey = editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertTrue("Expected buffered 'e' flushed before dead key, got '$afterDeadKey'", afterDeadKey.startsWith("abcde"))
+
+        // 3. Focus loss mid-burst flushes buffered text immediately.
+        val beforeFocusLoss = afterDeadKey
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_F)
+            dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_G)
+        }
+        ui.onNodeWithTag("throttle.focus-sink").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        ui.waitForIdle()
+        editor.assertIsNotFocused()
+        editor.assertTextEquals("${beforeFocusLoss}fg")
+
+        // 4. Switching throttle to Off mid-burst flushes buffered text immediately and returns to pass-through.
+        editor.performClick()
+        editor.assertIsFocused()
+        val connection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(connection.commitText("h", 1))
+            assertTrue(connection.commitText("i", 1))
+        }
+        assertEquals("${beforeFocusLoss}fgh", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        ui.runOnIdle { appearance = appearance.copy(typingRedrawThrottle = TypingRedrawThrottle.Off) }
+        ui.waitForIdle()
+        editor.assertTextEquals("${beforeFocusLoss}fghi")
+        ui.runOnIdle { assertTrue(connection.commitText("j", 1)) }
+        ui.waitForIdle()
+        editor.assertTextEquals("${beforeFocusLoss}fghij")
     }
 
     @Test fun tappingAnotherBlockAppliesItsTextAndCaretInOneFrame() {

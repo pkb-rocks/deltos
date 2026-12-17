@@ -3,6 +3,7 @@ package com.logseq.logseq.ui.extensions
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.inputmethod.CompletionInfo
 import android.view.inputmethod.CorrectionInfo
@@ -62,6 +63,9 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
@@ -235,6 +239,7 @@ internal fun OutlinerEditor(
     val typingThrottle = remember(fieldState) { TypingRedrawCoalescer(clockMs = SystemClock::uptimeMillis) }
     var throttleJob: kotlinx.coroutines.Job? by remember { EditorRef<kotlinx.coroutines.Job?>(null) }
     var activeInputCommit: ((String) -> Boolean)? by remember { EditorRef<((String) -> Boolean)?>(null) }
+    var committingBuffered: Boolean by remember { EditorRef(false) }
     var pendingDeadKey: Boolean by remember { EditorRef(false) }
     val latestBlockId by rememberUpdatedState(blockId)
     val latestSelectionRevision by rememberUpdatedState(selectionRevision)
@@ -249,21 +254,48 @@ internal fun OutlinerEditor(
         throttleJob = null
     }
 
-    fun commitBufferedText(text: String) {
+    fun matchesPendingAnchor(text: CharSequence, selection: TextRange): Boolean {
+        val expectedText = typingThrottle.anchorText
+        val expectedOffset = typingThrottle.anchorOffset
+        if (expectedText != null && !text.contentEquals(expectedText)) return false
+        if (expectedOffset != null && selection != TextRange(expectedOffset)) return false
+        return true
+    }
+
+    fun commitBufferedText(text: String, anchorOffset: Int? = null, anchorText: String? = null) {
         if (text.isEmpty()) return
-        if (activeInputCommit?.invoke(text) == true) return
-        fieldState.edit {
-            val start = selection.min.coerceIn(0, length)
-            val end = selection.max.coerceIn(start, length)
-            replace(start, end, text)
-            selection = TextRange(start + text.length)
+        if (anchorText != null && !fieldState.text.contentEquals(anchorText)) return
+        val currentSelection = fieldState.selection
+        val atAnchor = anchorOffset == null || currentSelection == TextRange(anchorOffset)
+        committingBuffered = true
+        try {
+            if (atAnchor && activeInputCommit?.invoke(text) == true) return
+            fieldState.edit {
+                if (anchorOffset != null && currentSelection != TextRange(anchorOffset)) {
+                    val insertAt = anchorOffset.coerceIn(0, length)
+                    replace(insertAt, insertAt, text)
+                    selection = adjustSelectionAfterAnchorInsert(
+                        selection = currentSelection,
+                        anchor = insertAt,
+                        insertedLength = text.length,
+                        newLength = length,
+                    )
+                } else {
+                    val start = selection.min.coerceIn(0, length)
+                    val end = selection.max.coerceIn(start, length)
+                    replace(start, end, text)
+                    selection = TextRange(start + text.length)
+                }
+            }
+        } finally {
+            committingBuffered = false
         }
     }
 
     fun flushTypingThrottle(resetWindow: Boolean = true) {
         cancelThrottleTimer()
         val flushed = typingThrottle.flush(resetWindow = resetWindow)
-        if (flushed != null) commitBufferedText(flushed)
+        if (flushed != null) commitBufferedText(flushed.text, flushed.anchorOffset, flushed.anchorText)
     }
 
     fun scheduleThrottleFlush(delayMs: Long) {
@@ -272,7 +304,7 @@ internal fun OutlinerEditor(
             delay(delayMs)
             throttleJob = null
             val flushed = typingThrottle.onTimerExpired()
-            if (flushed != null) commitBufferedText(flushed)
+            if (flushed != null) commitBufferedText(flushed.text, flushed.anchorOffset, flushed.anchorText)
         }
     }
 
@@ -859,6 +891,24 @@ internal fun OutlinerEditor(
     }
 
     fun acceptValue(incoming: TextFieldValue) {
+            if (!committingBuffered && typingThrottle.hasPending) {
+                val expectedText = typingThrottle.anchorText
+                val expectedOffset = typingThrottle.anchorOffset
+                if (expectedText != null && incoming.text != expectedText) {
+                    // External text replacement (e.g. Accessibility SetText): discard stale pre-replacement buffer.
+                    cancelThrottleTimer()
+                    typingThrottle.discard(resetWindow = true)
+                } else if (expectedOffset != null && (incoming.selection != TextRange(expectedOffset) || incoming.composition != null)) {
+                    // External selection/composition change (e.g. Accessibility SetSelection): flush at original anchor
+                    // and adjust the requested selection so buffered text is neither reordered nor overwritten.
+                    cancelThrottleTimer()
+                    val drained = typingThrottle.flush(resetWindow = true)
+                    if (drained != null) {
+                        commitBufferedText(drained.text, drained.anchorOffset, drained.anchorText)
+                        return
+                    }
+                }
+            }
             if (incoming == observedValue) return
             val prior = observedValue
             if (incoming.composition == null) compositionStartText = null
@@ -1004,12 +1054,14 @@ internal fun OutlinerEditor(
             .collect { onNativeChange(it) }
     }
     val onSubmitPaste by rememberUpdatedState(::submitPaste)
+    val onFlushTypingThrottle by rememberUpdatedState(::flushTypingThrottle)
     val completionToolbar = remember(nativeToolbar) {
         object : TextToolbar {
             override val status get() = nativeToolbar.status
             override fun hide() = nativeToolbar.hide()
             override fun showMenu(rect: Rect, onCopyRequested: (() -> Unit)?, onPasteRequested: (() -> Unit)?,
                 onCutRequested: (() -> Unit)?, onSelectAllRequested: (() -> Unit)?) {
+                onFlushTypingThrottle(true)
                 nativeToolbar.showMenu(rect, onCopyRequested, onPasteRequested?.let { { onSubmitPaste() } },
                     onCutRequested, onSelectAllRequested)
             }
@@ -1106,6 +1158,16 @@ internal fun OutlinerEditor(
         outputTransformation = outputTransformation,
         modifier = Modifier
             .fillMaxWidth()
+            .pointerInput(typingThrottle) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.changedToDownIgnoreConsumed() }) {
+                            onFlushTypingThrottle(true)
+                        }
+                    }
+                }
+            }
             .followEditorCaret(visibleBlockId, fieldState, cursorScroll, match?.takeIf { it.uuid == visibleBlockId },
                 { cursorLayout }, visualOffset, visualLength)
             .appendTextContextMenuComponents {
@@ -1171,11 +1233,18 @@ internal fun OutlinerEditor(
                             meta = event.isMetaPressed,
                         )
                         if (printable != null && canThrottleTyping()) {
-                            when (val result = typingThrottle.submit(printable)) {
+                            if (typingThrottle.hasPending && !matchesPendingAnchor(fieldState.text, fieldState.selection)) {
+                                flushTypingThrottle(resetWindow = true)
+                            }
+                            when (val result = typingThrottle.submit(
+                                text = printable,
+                                anchorOffset = fieldState.selection.start,
+                                anchorText = fieldState.text.toString(),
+                            )) {
                                 is CoalesceResult.CommitNow -> {
                                     if (result.flushedPending) {
                                         cancelThrottleTimer()
-                                        commitBufferedText(result.text)
+                                        commitBufferedText(result.text, result.anchorOffset, result.anchorText)
                                         return@onPreviewKeyEvent true
                                     }
                                     return@onPreviewKeyEvent false
@@ -1317,10 +1386,12 @@ private fun OutlinerTextInput(
                         super.closeConnection()
                     }
 
+                    private fun virtualBaseCaret(): Int = typingThrottle.anchorOffset ?: state.selection.start
+
                     override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
                         val pending = typingThrottle.pendingText
                         if (pending.isEmpty()) return super.getTextBeforeCursor(n, flags)
-                        return virtualTextBeforeCursor(state.text, state.selection.start, pending, n)
+                        return virtualTextBeforeCursor(state.text, virtualBaseCaret(), pending, n)
                     }
 
                     override fun getSelectedText(flags: Int): CharSequence? {
@@ -1334,7 +1405,7 @@ private fun OutlinerTextInput(
                         if (pending.isEmpty()) return super.getSurroundingText(beforeLength, afterLength, flags)
                         val virtual = virtualSurroundingText(
                             baseText = state.text,
-                            baseCaret = state.selection.start,
+                            baseCaret = virtualBaseCaret(),
                             pending = pending,
                             beforeLength = beforeLength,
                             afterLength = afterLength,
@@ -1346,7 +1417,7 @@ private fun OutlinerTextInput(
                         val base = super.getExtractedText(request, flags) ?: return null
                         val pending = typingThrottle.pendingText
                         if (pending.isEmpty()) return base
-                        val virtual = virtualExtractedText(state.text, state.selection.start, pending)
+                        val virtual = virtualExtractedText(state.text, virtualBaseCaret(), pending)
                         return base.apply {
                             text = virtual.text
                             startOffset = 0
@@ -1356,6 +1427,15 @@ private fun OutlinerTextInput(
                             selectionEnd = virtual.selectionEnd
                             this.flags = if (virtual.singleLine) ExtractedText.FLAG_SINGLE_LINE else 0
                         }
+                    }
+
+                    override fun getCursorCapsMode(reqModes: Int): Int {
+                        val pending = typingThrottle.pendingText
+                        if (pending.isEmpty()) return super.getCursorCapsMode(reqModes)
+                        val effectiveModes = effectiveCursorCapsModes(reqModes, attributes.inputType)
+                        if (effectiveModes == 0) return 0
+                        val virtual = virtualExtractedText(state.text, virtualBaseCaret(), pending)
+                        return TextUtils.getCapsMode(virtual.text, virtual.selectionStart, effectiveModes)
                     }
 
                     override fun beginBatchEdit(): Boolean {
@@ -1449,9 +1529,22 @@ private fun OutlinerTextInput(
                             flushAndReset()
                             return otherEdit { handleCommittedText(text) ?: passthrough() }
                         }
+                        if (typingThrottle.hasPending) {
+                            val expectedText = typingThrottle.anchorText
+                            val expectedOffset = typingThrottle.anchorOffset
+                            if ((expectedText != null && !state.text.contentEquals(expectedText)) ||
+                                (expectedOffset != null && state.selection != TextRange(expectedOffset))
+                            ) {
+                                flushAndReset()
+                            }
+                        }
                         batchedBackspace = null
                         beforeCompositionEdit()
-                        return when (val result = typingThrottle.submit(text.toString())) {
+                        return when (val result = typingThrottle.submit(
+                            text = text.toString(),
+                            anchorOffset = state.selection.start,
+                            anchorText = state.text.toString(),
+                        )) {
                             is CoalesceResult.CommitNow -> {
                                 if (result.flushedPending) {
                                     cancelThrottleTimer.value()

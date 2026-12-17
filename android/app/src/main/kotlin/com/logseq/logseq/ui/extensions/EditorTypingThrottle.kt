@@ -1,15 +1,29 @@
 package com.logseq.logseq.ui.extensions
 
+import android.text.InputType
 import android.view.KeyEvent
+import androidx.compose.ui.text.TextRange
 
 /** Outcome of feeding a plain printable text chunk into [TypingRedrawCoalescer]. */
 internal sealed interface CoalesceResult {
     /** Commit [text] immediately into the editor buffer. [flushedPending] is true if buffered text was merged in. */
-    data class CommitNow(val text: String, val flushedPending: Boolean) : CoalesceResult
+    data class CommitNow(
+        val text: String,
+        val flushedPending: Boolean,
+        val anchorOffset: Int? = null,
+        val anchorText: String? = null,
+    ) : CoalesceResult
 
     /** Text was appended to the pending buffer. Start a trailing timer for [delayMs] when [needsTimer] is true. */
     data class Buffered(val delayMs: Long, val needsTimer: Boolean) : CoalesceResult
 }
+
+/** Snapshot of buffered text drained from [TypingRedrawCoalescer] along with its original anchor. */
+internal data class FlushedTypingBuffer(
+    val text: String,
+    val anchorOffset: Int?,
+    val anchorText: String? = null,
+)
 
 /**
  * Leading + trailing redraw coalescer for plain printable typing bursts on e-paper.
@@ -26,6 +40,12 @@ internal class TypingRedrawCoalescer(
     private val pending = StringBuilder()
     private var lastCommitMs: Long? = null
 
+    var anchorOffset: Int? = null
+        private set
+
+    var anchorText: String? = null
+        private set
+
     var intervalMs: Long = initialIntervalMs.coerceAtLeast(0L)
         set(value) {
             field = value.coerceAtLeast(0L)
@@ -40,44 +60,82 @@ internal class TypingRedrawCoalescer(
     val pendingLength: Int
         get() = pending.length
 
-    fun submit(text: CharSequence): CoalesceResult {
+    fun submit(
+        text: CharSequence,
+        anchorOffset: Int? = null,
+        anchorText: String? = null,
+    ): CoalesceResult {
         if (text.isEmpty()) return CoalesceResult.CommitNow("", flushedPending = false)
         val window = intervalMs
         if (window <= 0L) {
             val hadPending = pending.isNotEmpty()
+            val priorAnchorOffset = this.anchorOffset
+            val priorAnchorText = this.anchorText
             val committed = if (hadPending) {
                 pending.append(text)
-                pending.toString().also { pending.setLength(0) }
+                pending.toString().also {
+                    pending.setLength(0)
+                    clearAnchor()
+                }
             } else {
+                clearAnchor()
                 text.toString()
             }
-            return CoalesceResult.CommitNow(committed, flushedPending = hadPending)
+            return CoalesceResult.CommitNow(
+                text = committed,
+                flushedPending = hadPending,
+                anchorOffset = if (hadPending) priorAnchorOffset else null,
+                anchorText = if (hadPending) priorAnchorText else null,
+            )
         }
         val now = clockMs()
         val last = lastCommitMs
         val elapsed = if (last == null) Long.MAX_VALUE else (now - last).coerceAtLeast(0L)
         if (elapsed >= window) {
             val hadPending = pending.isNotEmpty()
+            val priorAnchorOffset = this.anchorOffset
+            val priorAnchorText = this.anchorText
             val committed = if (hadPending) {
                 pending.append(text)
-                pending.toString().also { pending.setLength(0) }
+                pending.toString().also {
+                    pending.setLength(0)
+                    clearAnchor()
+                }
             } else {
+                clearAnchor()
                 text.toString()
             }
             lastCommitMs = now
-            return CoalesceResult.CommitNow(committed, flushedPending = hadPending)
+            return CoalesceResult.CommitNow(
+                text = committed,
+                flushedPending = hadPending,
+                anchorOffset = if (hadPending) priorAnchorOffset else null,
+                anchorText = if (hadPending) priorAnchorText else null,
+            )
         }
         val needsTimer = pending.isEmpty()
+        if (needsTimer) {
+            this.anchorOffset = anchorOffset
+            this.anchorText = anchorText
+        }
         pending.append(text)
         val remainingMs = (window - elapsed).coerceAtLeast(1L)
         return CoalesceResult.Buffered(delayMs = remainingMs, needsTimer = needsTimer)
     }
 
     /** Drains buffered text when the trailing timer fires and opens a fresh throttle window from now. */
-    fun onTimerExpired(): String? {
-        if (pending.isEmpty()) return null
-        val flushed = pending.toString()
+    fun onTimerExpired(): FlushedTypingBuffer? {
+        if (pending.isEmpty()) {
+            clearAnchor()
+            return null
+        }
+        val flushed = FlushedTypingBuffer(
+            text = pending.toString(),
+            anchorOffset = anchorOffset,
+            anchorText = anchorText,
+        )
         pending.setLength(0)
+        clearAnchor()
         lastCommitMs = clockMs()
         return flushed
     }
@@ -86,17 +144,67 @@ internal class TypingRedrawCoalescer(
      * Drains any buffered text immediately. When [resetWindow] is true (structural, navigation,
      * IME, or lifecycle flush), the next plain character will commit immediately on the leading edge.
      */
-    fun flush(resetWindow: Boolean = true): String? {
+    fun flush(resetWindow: Boolean = true): FlushedTypingBuffer? {
         if (resetWindow) lastCommitMs = null
-        if (pending.isEmpty()) return null
-        val flushed = pending.toString()
+        if (pending.isEmpty()) {
+            clearAnchor()
+            return null
+        }
+        val flushed = FlushedTypingBuffer(
+            text = pending.toString(),
+            anchorOffset = anchorOffset,
+            anchorText = anchorText,
+        )
         pending.setLength(0)
+        clearAnchor()
         return flushed
+    }
+
+    /** Discards buffered text without committing (e.g. when external SetText replaces the buffer). */
+    fun discard(resetWindow: Boolean = true) {
+        pending.setLength(0)
+        clearAnchor()
+        if (resetWindow) lastCommitMs = null
     }
 
     fun resetWindow() {
         lastCommitMs = null
     }
+
+    private fun clearAnchor() {
+        anchorOffset = null
+        anchorText = null
+    }
+}
+
+/**
+ * Adjusts [selection] after inserting [insertedLength] UTF-16 characters at [anchor] in the buffer.
+ * Endpoints `<= anchor` stay at their original positions; endpoints `> anchor` shift by `+insertedLength`,
+ * clamped to `0..newLength`. Preserves selection direction.
+ */
+internal fun adjustSelectionAfterAnchorInsert(
+    selection: TextRange,
+    anchor: Int,
+    insertedLength: Int,
+    newLength: Int,
+): TextRange {
+    val max = newLength.coerceAtLeast(0)
+    val delta = insertedLength.coerceAtLeast(0)
+    fun adjust(offset: Int): Int =
+        (if (offset > anchor) offset + delta else offset).coerceIn(0, max)
+    return TextRange(adjust(selection.start), adjust(selection.end))
+}
+
+/**
+ * Computes the effective `TextUtils.CAP_MODE_*` bitmask for `InputConnection.getCursorCapsMode`
+ * based on requested modes and `EditorInfo.inputType`.
+ */
+internal fun effectiveCursorCapsModes(reqModes: Int, inputType: Int): Int {
+    if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return 0
+    val capMask = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+        InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    return reqModes and inputType and capMask
 }
 
 private const val COMBINING_ACCENT_MASK: Int = Int.MIN_VALUE // KeyCharacterMap.COMBINING_ACCENT
