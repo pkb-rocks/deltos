@@ -24,12 +24,14 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -468,7 +470,6 @@ class AndroidEditorKeyboardTest {
     }
 
     @Test fun typingThrottleVirtualReadsAndCursorCapsModeDoNotFlushBufferedText() {
-        val allCaps = TextUtils.CAP_MODE_CHARACTERS or TextUtils.CAP_MODE_WORDS or TextUtils.CAP_MODE_SENTENCES
         val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
         val connection = inputConnection()
 
@@ -481,6 +482,8 @@ class AndroidEditorKeyboardTest {
         // Physical field must still hold only the leading character before virtual reads.
         assertEquals("H", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
 
+        var virtualSentenceCaps = -1
+        var virtualCharCaps = -1
         ui.runOnIdle {
             assertEquals("Hi. ", connection.getTextBeforeCursor(10, 0)?.toString())
             assertNull(connection.getSelectedText(0))
@@ -494,7 +497,10 @@ class AndroidEditorKeyboardTest {
                 assertEquals(4, surrounding?.selectionStart)
                 assertEquals(4, surrounding?.selectionEnd)
             }
-            assertEquals(TextUtils.CAP_MODE_SENTENCES, connection.getCursorCapsMode(allCaps))
+            virtualSentenceCaps = connection.getCursorCapsMode(TextUtils.CAP_MODE_SENTENCES)
+            virtualCharCaps = connection.getCursorCapsMode(TextUtils.CAP_MODE_CHARACTERS)
+            assertEquals(TextUtils.CAP_MODE_SENTENCES, virtualSentenceCaps)
+            assertEquals(TextUtils.CAP_MODE_CHARACTERS, virtualCharCaps)
         }
         // None of the virtual IME reads may flush the buffered characters.
         assertEquals("H", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
@@ -502,26 +508,11 @@ class AndroidEditorKeyboardTest {
         ui.waitUntil(3_000) { editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "Hi. " }
         editor.assertTextEquals("Hi. ")
 
-        // Code block uses KeyboardCapitalization.None -> virtual getCursorCapsMode returns 0 without flushing.
-        val codeEditor = render(
-            "",
-            inputPolicy = """{"code":true,"multiline":true}""",
-            appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250),
-        )
-        val codeConnection = inputConnection()
+        // Virtual and flushed getCursorCapsMode must match Compose's underlying InputConnection exactly.
         ui.runOnIdle {
-            assertTrue(codeConnection.commitText("H", 1))
-            assertTrue(codeConnection.commitText("i", 1))
-            assertTrue(codeConnection.commitText(".", 1))
-            assertTrue(codeConnection.commitText(" ", 1))
+            assertEquals(virtualSentenceCaps, connection.getCursorCapsMode(TextUtils.CAP_MODE_SENTENCES))
+            assertEquals(virtualCharCaps, connection.getCursorCapsMode(TextUtils.CAP_MODE_CHARACTERS))
         }
-        assertEquals("H", codeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-        ui.runOnIdle {
-            assertEquals(0, codeConnection.getCursorCapsMode(allCaps))
-            assertEquals("Hi. ", codeConnection.getTextBeforeCursor(10, 0)?.toString())
-        }
-        assertEquals("H", codeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-        ui.waitUntil(3_000) { codeEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "Hi. " }
     }
 
     @Test fun typingThrottleTouchTapBeforeCommittedTextFlushesAndPlacesCaretAtStart() {
@@ -570,6 +561,29 @@ class AndroidEditorKeyboardTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, 1)))
     }
 
+    @Test fun typingThrottleSemanticsSetSelectionAtAnchorFlushesAndKeepsCaretAtAnchor() {
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+
+        ui.runOnIdle {
+            assertTrue(connection.commitText("a", 1))
+            assertTrue(connection.commitText("b", 1))
+        }
+        assertEquals("a", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+        // Accessibility SetSelection(1, 1) right at the anchor must flush "b" synchronously, keep caret at 1,
+        // and cause the next character 'c' to insert before 'b' ("acb", caret 2).
+        editor.performTextInputSelection(TextRange(1))
+        ui.waitForIdle()
+        editor.assertTextEquals("ab")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(1)))
+
+        ui.runOnIdle { assertTrue(connection.commitText("c", 1)) }
+        ui.waitForIdle()
+        editor.assertTextEquals("acb")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
+    }
+
     @Test fun typingThrottleHardwareKeyBurstDeadKeyFocusLossAndSwitchOff() {
         val registry = logseqExtensionRegistry()
         backend = LuiBackend(onEvent = { events.add(it) }, extensions = registry)
@@ -584,12 +598,14 @@ class AndroidEditorKeyboardTest {
         assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString()))
 
         var appearance by mutableStateOf(EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        lateinit var focusSinkRequester: FocusRequester
         ui.setContent {
+            focusSinkRequester = remember { FocusRequester() }
             MaterialExpressiveTheme {
                 CompositionLocalProvider(LocalEditorAppearance provides appearance) {
                     Column {
                         backend.Content(1)
-                        Box(Modifier.size(16.dp).testTag("throttle.focus-sink").focusable())
+                        Box(Modifier.size(16.dp).testTag("throttle.focus-sink").focusRequester(focusSinkRequester).focusable())
                     }
                 }
             }
@@ -626,19 +642,18 @@ class AndroidEditorKeyboardTest {
         }
         ui.waitForIdle()
         val afterDeadKey = editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
-        assertTrue("Expected buffered 'e' flushed before dead key, got '$afterDeadKey'", afterDeadKey.startsWith("abcde"))
+        assertEquals("abcdeé", afterDeadKey)
 
-        // 3. Focus loss mid-burst flushes buffered text immediately.
-        val beforeFocusLoss = afterDeadKey
+        // 3. Focus loss mid-burst flushes buffered text synchronously before the 250 ms timer can run.
         ui.runOnIdle {
             val view = requireNotNull(findEditorView())
             dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_F)
             dispatchHardwareKey(view, AndroidKeyEvent.KEYCODE_G)
         }
-        ui.onNodeWithTag("throttle.focus-sink").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        ui.waitForIdle()
+        assertEquals("${afterDeadKey}f", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        ui.runOnIdle { focusSinkRequester.requestFocus() }
         editor.assertIsNotFocused()
-        editor.assertTextEquals("${beforeFocusLoss}fg")
+            .assertTextEquals("${afterDeadKey}fg")
 
         // 4. Switching throttle to Off mid-burst flushes buffered text immediately and returns to pass-through.
         editor.performClick()
@@ -648,13 +663,13 @@ class AndroidEditorKeyboardTest {
             assertTrue(connection.commitText("h", 1))
             assertTrue(connection.commitText("i", 1))
         }
-        assertEquals("${beforeFocusLoss}fgh", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals("${afterDeadKey}fgh", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         ui.runOnIdle { appearance = appearance.copy(typingRedrawThrottle = TypingRedrawThrottle.Off) }
         ui.waitForIdle()
-        editor.assertTextEquals("${beforeFocusLoss}fghi")
+        editor.assertTextEquals("${afterDeadKey}fghi")
         ui.runOnIdle { assertTrue(connection.commitText("j", 1)) }
         ui.waitForIdle()
-        editor.assertTextEquals("${beforeFocusLoss}fghij")
+        editor.assertTextEquals("${afterDeadKey}fghij")
     }
 
     @Test fun tappingAnotherBlockAppliesItsTextAndCaretInOneFrame() {

@@ -1,6 +1,5 @@
 package com.logseq.logseq.ui.extensions
 
-import android.text.InputType
 import android.view.KeyEvent
 import androidx.compose.ui.text.TextRange
 
@@ -193,18 +192,6 @@ internal fun adjustSelectionAfterAnchorInsert(
     fun adjust(offset: Int): Int =
         (if (offset > anchor) offset + delta else offset).coerceIn(0, max)
     return TextRange(adjust(selection.start), adjust(selection.end))
-}
-
-/**
- * Computes the effective `TextUtils.CAP_MODE_*` bitmask for `InputConnection.getCursorCapsMode`
- * based on requested modes and `EditorInfo.inputType`.
- */
-internal fun effectiveCursorCapsModes(reqModes: Int, inputType: Int): Int {
-    if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return 0
-    val capMask = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
-        InputType.TYPE_TEXT_FLAG_CAP_WORDS or
-        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-    return reqModes and inputType and capMask
 }
 
 private const val COMBINING_ACCENT_MASK: Int = Int.MIN_VALUE // KeyCharacterMap.COMBINING_ACCENT

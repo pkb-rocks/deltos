@@ -1,6 +1,5 @@
 package com.logseq.logseq
 
-import android.text.InputType
 import android.view.KeyEvent
 import androidx.compose.ui.text.TextRange
 import com.logseq.logseq.ui.extensions.CoalesceResult
@@ -9,7 +8,6 @@ import com.logseq.logseq.ui.extensions.TypingRedrawCoalescer
 import com.logseq.logseq.ui.extensions.VirtualExtractedText
 import com.logseq.logseq.ui.extensions.VirtualSurroundingText
 import com.logseq.logseq.ui.extensions.adjustSelectionAfterAnchorInsert
-import com.logseq.logseq.ui.extensions.effectiveCursorCapsModes
 import com.logseq.logseq.ui.extensions.extractThrottleableKeyText
 import com.logseq.logseq.ui.extensions.isBareModifierKeyCode
 import com.logseq.logseq.ui.extensions.isDeadKeyUnicode
@@ -194,33 +192,6 @@ class EditorTypingThrottleTest {
         assertEquals(TextRange(5, 0), adjustSelectionAfterAnchorInsert(TextRange(3, 0), anchor = 1, insertedLength = 2, newLength = 6))
         // Out-of-range upper endpoints clamp cleanly to 0..newLength
         assertEquals(TextRange(0, 6), adjustSelectionAfterAnchorInsert(TextRange(0, 10), anchor = 1, insertedLength = 2, newLength = 6))
-    }
-
-    @Test fun effectiveCursorCapsModesRespectsInputTypeClassAndCapitalizationFlags() {
-        val allCaps = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
-            InputType.TYPE_TEXT_FLAG_CAP_WORDS or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-
-        // Normal note block (sentence capitalization)
-        val sentenceInput = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        assertEquals(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, effectiveCursorCapsModes(allCaps, sentenceInput))
-        assertEquals(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, effectiveCursorCapsModes(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, sentenceInput))
-        assertEquals(0, effectiveCursorCapsModes(InputType.TYPE_TEXT_FLAG_CAP_WORDS, sentenceInput))
-
-        // Code block (KeyboardCapitalization.None)
-        val codeInput = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        assertEquals(0, effectiveCursorCapsModes(allCaps, codeInput))
-
-        // Words + characters
-        val wordsAndChars = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-        assertEquals(
-            InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,
-            effectiveCursorCapsModes(allCaps, wordsAndChars),
-        )
-
-        // Non-text class never reports caps
-        assertEquals(0, effectiveCursorCapsModes(allCaps, InputType.TYPE_CLASS_NUMBER))
-        assertEquals(0, effectiveCursorCapsModes(allCaps, 0))
     }
 
     @Test fun longBurstWithSurrogatePairsEmojiCjkAndRtlNeverDropsOrReordersCharacters() {

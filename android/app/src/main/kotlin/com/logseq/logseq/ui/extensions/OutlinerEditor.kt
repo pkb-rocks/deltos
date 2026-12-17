@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setSelection
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -1189,7 +1190,51 @@ internal fun OutlinerEditor(
                 }
             }
             .testTag("field.outliner.block.$visibleBlockId")
-            .semantics { testTagsAsResourceId = true }
+            .semantics {
+                testTagsAsResourceId = true
+                if (cursorAppearance.typingRedrawThrottle != TypingRedrawThrottle.Off) {
+                    setSelection { start, end, relativeToOriginalText ->
+                        if (!focusEnabled) return@setSelection false
+                        val prefix = if (!relativeToOriginalText && hideHandoffPrefix.value) nativeValue.prefix.length else 0
+                        val visibleLength = (fieldState.text.length - prefix).coerceAtLeast(0)
+                        if (minOf(start, end) < 0 || maxOf(start, end) > visibleLength) return@setSelection false
+                        val rawStart = start + prefix
+                        val rawEnd = end + prefix
+                        if (typingThrottle.hasPending) {
+                            cancelThrottleTimer()
+                            val drained = typingThrottle.flush(resetWindow = true)
+                            if (drained != null) {
+                                val anchor = (drained.anchorOffset ?: fieldState.selection.start).coerceIn(0, fieldState.text.length)
+                                committingBuffered = true
+                                try {
+                                    fieldState.edit {
+                                        if (drained.anchorText == null || asCharSequence().contentEquals(drained.anchorText)) {
+                                            replace(anchor, anchor, drained.text)
+                                            selection = adjustSelectionAfterAnchorInsert(
+                                                selection = TextRange(rawStart, rawEnd),
+                                                anchor = anchor,
+                                                insertedLength = drained.text.length,
+                                                newLength = length,
+                                            )
+                                        } else {
+                                            selection = TextRange(rawStart.coerceIn(0, length), rawEnd.coerceIn(0, length))
+                                        }
+                                    }
+                                } finally {
+                                    committingBuffered = false
+                                }
+                                return@setSelection true
+                            }
+                        }
+                        typingThrottle.resetWindow()
+                        val target = TextRange(rawStart, rawEnd)
+                        if (fieldState.selection != target) {
+                            fieldState.edit { selection = target }
+                        }
+                        true
+                    }
+                }
+            }
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
                 if (event.type == KeyEventType.KeyDown &&
                     (event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter)
@@ -1432,10 +1477,8 @@ private fun OutlinerTextInput(
                     override fun getCursorCapsMode(reqModes: Int): Int {
                         val pending = typingThrottle.pendingText
                         if (pending.isEmpty()) return super.getCursorCapsMode(reqModes)
-                        val effectiveModes = effectiveCursorCapsModes(reqModes, attributes.inputType)
-                        if (effectiveModes == 0) return 0
                         val virtual = virtualExtractedText(state.text, virtualBaseCaret(), pending)
-                        return TextUtils.getCapsMode(virtual.text, virtual.selectionStart, effectiveModes)
+                        return TextUtils.getCapsMode(virtual.text, virtual.selectionStart, reqModes)
                     }
 
                     override fun beginBatchEdit(): Boolean {
