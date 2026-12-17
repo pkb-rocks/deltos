@@ -14,6 +14,10 @@ import android.view.inputmethod.InputConnection
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -46,6 +50,7 @@ class AndroidEditorKeyboardTest {
     }
 
     private fun render(title: String, inputPolicy: String = "{}",
+        appearance: EditorAppearance = EditorAppearance(),
         importPastedImage: (suspend (Uri) -> JSONObject)? = null): SemanticsNodeInteraction {
         val registry = logseqExtensionRegistry(importPastedImage = importPastedImage)
         backend = LuiBackend(onEvent = { events.add(it) }, extensions = registry)
@@ -59,7 +64,13 @@ class AndroidEditorKeyboardTest {
         }
         val applied = backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString())
         assertTrue(backend.lastError, applied)
-        ui.setContent { MaterialExpressiveTheme { backend.Content(1) } }
+        ui.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(LocalEditorAppearance provides appearance) {
+                    backend.Content(1)
+                }
+            }
+        }
         return ui.onNodeWithTag("field.outliner.block.keyboard-block").assertIsFocused()
     }
 
@@ -331,6 +342,117 @@ class AndroidEditorKeyboardTest {
         } finally {
             ui.activityRule.scenario.onActivity { it.window.decorView.viewTreeObserver.removeOnDrawListener(listener) }
         }
+    }
+
+    // deltos#12: coalescing rapid typing bursts reduces editor draws on e-paper without dropping characters
+    // and keeps virtual IME reads consistent while characters are buffered.
+    @Test fun typingThrottleCoalescesRapidBurstIntoFewerDrawsWhilePreservingText() {
+        val registry = logseqExtensionRegistry()
+        backend = LuiBackend(onEvent = { events.add(it) }, extensions = registry)
+        val ops = JSONArray().put(JSONObject().put("op", "create-node").put("id", 1).put("kind", "root"))
+            .put(JSONObject().put("op", "create-extension").put("id", 2).put("identifier", "outliner-editor")
+                .put("fingerprint", registry.registration("outliner-editor")!!.fingerprint))
+            .put(JSONObject().put("op", "insert-child").put("parent", 1).put("child", 2).put("index", 0))
+        mapOf("block-id" to "throttle-block", "title" to "", "caret-utf16-offset" to 0,
+            "selection-revision" to 0, "focus-enabled" to true, "completion-active" to false, "input-policy" to "{}").forEach { (name, value) ->
+            ops.put(JSONObject().put("op", "set-extension-prop").put("id", 2).put("property", name).put("value", value))
+        }
+        assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString()))
+
+        var appearance by mutableStateOf(EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Off))
+        ui.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(LocalEditorAppearance provides appearance) {
+                    backend.Content(1)
+                }
+            }
+        }
+        val editor = ui.onNodeWithTag("field.outliner.block.throttle-block").assertIsFocused()
+        val burst = listOf("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "📝", "k")
+        val expectedBurst = burst.joinToString("")
+
+        fun measureBurstDraws(targetEditor: SemanticsNodeInteraction, checkVirtualRead: Boolean): Int {
+            var draws = 0
+            val listener = android.view.ViewTreeObserver.OnDrawListener { draws++ }
+            val connection = inputConnection()
+            ui.activityRule.scenario.onActivity { it.window.decorView.viewTreeObserver.addOnDrawListener(listener) }
+            try {
+                for ((index, token) in burst.withIndex()) {
+                    ui.runOnIdle {
+                        assertTrue(connection.commitText(token, 1))
+                        if (checkVirtualRead && index == 3) {
+                            assertEquals("abcd", connection.getTextBeforeCursor(10, 0)?.toString())
+                            assertNull(connection.getSelectedText(0))
+                            assertEquals(
+                                "abcd",
+                                connection.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)?.text?.toString(),
+                            )
+                            if (Build.VERSION.SDK_INT >= 31) {
+                                val surrounding = connection.getSurroundingText(10, 10, 0)
+                                assertEquals("abcd", surrounding?.text?.toString())
+                                assertEquals(4, surrounding?.selectionStart)
+                                assertEquals(4, surrounding?.selectionEnd)
+                            }
+                        }
+                    }
+                    ui.waitForIdle()
+                }
+                ui.waitUntil(3_000) {
+                    val text = targetEditor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+                    text.endsWith(expectedBurst)
+                }
+                ui.waitForIdle()
+                return draws
+            } finally {
+                ui.activityRule.scenario.onActivity { it.window.decorView.viewTreeObserver.removeOnDrawListener(listener) }
+            }
+        }
+
+        val drawsOff = measureBurstDraws(editor, checkVirtualRead = false)
+        editor.assertTextEquals(expectedBurst)
+
+        acknowledge("throttle-block-2", "", 0, selectionRevision = 1)
+        ui.runOnIdle { appearance = appearance.copy(typingRedrawThrottle = TypingRedrawThrottle.Ms250) }
+        ui.waitForIdle()
+        val throttledEditor = ui.onNodeWithTag("field.outliner.block.throttle-block-2").assertIsFocused()
+
+        val drawsThrottled = measureBurstDraws(throttledEditor, checkVirtualRead = true)
+        throttledEditor.assertTextEquals(expectedBurst)
+        assertTrue(
+            "Throttled burst should trigger fewer editor draws than Off (throttled=$drawsThrottled, off=$drawsOff)",
+            drawsThrottled < drawsOff,
+        )
+    }
+
+    @Test fun typingThrottleFlushesSynchronouslyBeforeBackspaceTriggerAndEnter() {
+        val editor = render("", appearance = EditorAppearance(typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+        val connection = inputConnection()
+
+        // Leading char commits immediately, subsequent chars buffer, then Backspace flushes and deletes the last buffered char.
+        ui.runOnIdle {
+            assertTrue(connection.commitText("a", 1))
+            assertTrue(connection.commitText("b", 1))
+            assertTrue(connection.commitText("c", 1))
+            assertEquals("abc", connection.getTextBeforeCursor(10, 0)?.toString())
+            assertTrue(connection.deleteSurroundingText(1, 0))
+        }
+        editor.assertTextEquals("ab")
+
+        // Autocomplete trigger '/' flushes buffered characters and commits immediately.
+        ui.runOnIdle {
+            assertTrue(connection.commitText("x", 1))
+            assertTrue(connection.commitText("y", 1))
+            assertTrue(connection.commitText("/", 1))
+        }
+        editor.assertTextEquals("abxy/")
+
+        // Enter (newline commit) flushes buffered characters before splitting the block.
+        ui.runOnIdle {
+            assertTrue(connection.commitText("1", 1))
+            assertTrue(connection.commitText("2", 1))
+            assertTrue(connection.commitText("\n", 1))
+        }
+        assertSplit("abxy/12")
     }
 
     @Test fun tappingAnotherBlockAppliesItsTextAndCaretInOneFrame() {

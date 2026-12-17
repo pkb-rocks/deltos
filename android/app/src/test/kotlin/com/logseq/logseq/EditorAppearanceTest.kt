@@ -12,10 +12,27 @@ class EditorAppearanceTest {
         val value = EditorAppearance()
         assertEquals(EditorCursorShape.BoldLine, value.cursor)
         assertFalse(value.blink)
+        assertEquals(TypingRedrawThrottle.Off, value.typingRedrawThrottle)
+        assertEquals(0L, value.typingRedrawThrottle.intervalMs)
         assertEquals(70, value.resized(-1000).sizePercent)
         assertEquals(200, value.resized(1000).sizePercent)
         assertEquals(1.1f, value.resized(10).scale, 0.001f)
         assertEquals(EditorCursorShape.BoldLine, EditorCursorShape.fromId("future-shape"))
+    }
+
+    @Test fun typingRedrawThrottleStepsAndFallbackAreStable() {
+        assertEquals(
+            listOf(0L, 120L, 180L, 250L),
+            TypingRedrawThrottle.entries.map { it.intervalMs },
+        )
+        for (step in TypingRedrawThrottle.entries) {
+            assertEquals(step, TypingRedrawThrottle.fromId(step.id))
+        }
+        assertEquals(TypingRedrawThrottle.Off, TypingRedrawThrottle.fromId(null))
+        assertEquals(TypingRedrawThrottle.Off, TypingRedrawThrottle.fromId(""))
+        assertEquals(TypingRedrawThrottle.Off, TypingRedrawThrottle.fromId("999ms"))
+        val updated = EditorAppearance().copy(typingRedrawThrottle = TypingRedrawThrottle.Ms180)
+        assertEquals(TypingRedrawThrottle.Ms180, updated.typingRedrawThrottle)
     }
     @Test fun shortcutsRespectLayoutsModifiersAndNumpad() {
         fun action(key: Int = KeyEvent.KEYCODE_UNKNOWN, c: Char = ' ', ctrl: Boolean = true, alt: Boolean = false) =

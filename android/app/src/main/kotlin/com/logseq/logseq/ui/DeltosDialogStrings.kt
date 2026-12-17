@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.logseq.logseq.EditorCursorShape
 import com.logseq.logseq.R
+import com.logseq.logseq.TypingRedrawThrottle
 import java.util.Locale
 
 internal enum class DeltosUiLanguage { En, De, ZhCn }
@@ -84,6 +85,11 @@ internal data class EditorAppearanceStrings(
     val cursorSteadyState: String,
     val cursorBlinkingState: String,
     val cursorHint: String,
+    val typingThrottleSection: String,
+    val typingThrottleShortLabel: String,
+    val typingThrottleOff: String,
+    val typingThrottleMsPattern: String,
+    val typingThrottleHint: String,
     val done: String,
 ) {
     fun formatPercent(percent: Int): String = String.format(Locale.ROOT, sizePercentPattern, percent)
@@ -93,6 +99,11 @@ internal data class EditorAppearanceStrings(
         EditorCursorShape.BoldLine -> cursorBold
         EditorCursorShape.Underline -> cursorUnderline
         EditorCursorShape.Block -> cursorBlock
+    }
+
+    fun typingThrottleLabel(throttle: TypingRedrawThrottle): String = when (throttle) {
+        TypingRedrawThrottle.Off -> typingThrottleOff
+        else -> String.format(Locale.ROOT, typingThrottleMsPattern, throttle.intervalMs)
     }
 }
 
@@ -162,10 +173,15 @@ private fun loadEditorAppearanceStrings(
     cursorSteadyState = resources.getString(R.string.editor_cursor_steady_state),
     cursorBlinkingState = resources.getString(R.string.editor_cursor_blinking_state),
     cursorHint = resources.getString(R.string.editor_cursor_hint),
+    typingThrottleSection = resources.getString(R.string.editor_typing_throttle),
+    typingThrottleShortLabel = resources.getString(R.string.editor_typing_throttle_short),
+    typingThrottleOff = resources.getString(R.string.editor_typing_throttle_off),
+    typingThrottleMsPattern = resources.getString(R.string.editor_typing_throttle_ms),
+    typingThrottleHint = resources.getString(R.string.editor_typing_throttle_hint),
     done = resources.getString(R.string.editor_done),
 )
 
-private val germanEditorAppearanceStrings = EditorAppearanceStrings(
+internal val germanEditorAppearanceStrings = EditorAppearanceStrings(
     title = "Schrift und Cursor",
     previewLabel = "Vorschau",
     previewSample = "Notizen klar lesen",
@@ -197,6 +213,11 @@ private val germanEditorAppearanceStrings = EditorAppearanceStrings(
     cursorSteadyState = "Ruhig",
     cursorBlinkingState = "Blinkend",
     cursorHint = "Für E-Paper wird ein ruhiger Cursor empfohlen. Alle Formen fügen Text ein.",
+    typingThrottleSection = "Bildaufbau beim Tippen",
+    typingThrottleShortLabel = "Drosselung",
+    typingThrottleOff = "Aus",
+    typingThrottleMsPattern = "%1\$d ms",
+    typingThrottleHint = "Fasst schnelles Tippen auf E-Paper zu weniger Bildaufbauten zusammen. Das erste Zeichen erscheint sofort.",
     done = "Fertig",
 )
 

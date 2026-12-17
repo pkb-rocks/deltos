@@ -16,11 +16,23 @@ internal enum class EditorCursorShape(val id: String) {
     }
 }
 
+internal enum class TypingRedrawThrottle(val id: String, val intervalMs: Long) {
+    Off("off", 0L),
+    Ms120("120ms", 120L),
+    Ms180("180ms", 180L),
+    Ms250("250ms", 250L);
+
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: Off
+    }
+}
+
 internal data class EditorAppearance(
     val sizePercent: Int = 100,
     val cursor: EditorCursorShape = EditorCursorShape.BoldLine,
     val blink: Boolean = false,
     val uiPercent: Int = 100,
+    val typingRedrawThrottle: TypingRedrawThrottle = TypingRedrawThrottle.Off,
 ) {
     val scale: Float get() = sizePercent / 100f
     fun resized(change: Int) = copy(sizePercent = (sizePercent + change).coerceIn(70, 200))
@@ -35,6 +47,7 @@ internal class EditorAppearancePreferences(context: Context) {
         cursor = EditorCursorShape.fromId(preferences.getString("cursor", null)),
         blink = preferences.getBoolean("blink", false),
         uiPercent = preferences.getInt("uiPercent", 100).coerceIn(80, 160),
+        typingRedrawThrottle = TypingRedrawThrottle.fromId(preferences.getString("typingRedrawThrottle", null)),
     ))
         private set
 
@@ -45,6 +58,7 @@ internal class EditorAppearancePreferences(context: Context) {
             putInt("uiPercent", value.uiPercent)
             putString("cursor", value.cursor.id)
             putBoolean("blink", value.blink)
+            putString("typingRedrawThrottle", value.typingRedrawThrottle.id)
         }
     }
 }
