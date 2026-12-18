@@ -12967,6 +12967,13 @@ let kotlin_new_page_exits_selection_mode_and_shows_composer () =
     (find "row.outliner.selection-chrome") (-1);
   check ~msg:"Composer placement mounts from block selection" (find "row.composer.placement" <> -1);
   check ~msg:"Composer field mounts from block selection" (find "field.composer" <> -1);
+  List.iter
+    (function
+      | Model.OutlinerToolbarEffect (id, "unselect") ->
+        send application (Model.DequeueEffect id);
+        send application (Model.ResolveEffect (id, true, ""))
+      | _ -> ())
+    (App.model application).pending_effects;
   (* Path 3: Ctrl+N (ExpandComposer) with selected block on pushed subpage route *)
   send application Model.DismissComposer;
   let sub_route =

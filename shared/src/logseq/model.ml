@@ -1822,7 +1822,24 @@ let cancel_outliner_editing (current : logseq_model) =
     }
   | None -> current
 
-let clear_outliner_selection (current : logseq_model) =
+let unselect_outliner_active_ (current : logseq_model) =
+  let is_unselect = function
+    | OutlinerToolbarEffect (_, "unselect") -> true
+    | _ -> false
+  in
+  List.exists is_unselect current.pending_effects
+  || List.exists is_unselect current.in_flight_effects
+
+let selection_restore_pending_ (current : logseq_model) =
+  let may_restore_selection = function
+    | CloseSearchNodeEffect _ | CloseAppNodeEffect _
+    | LongPressOutlinerBlockEffect _ -> true
+    | _ -> false
+  in
+  List.exists may_restore_selection current.pending_effects
+  || List.exists may_restore_selection current.in_flight_effects
+
+let clear_outliner_selection ?(force_unselect = false) (current : logseq_model) =
   let has_route_selection =
     List.exists
       (fun (route : node_projection) ->
@@ -1835,7 +1852,8 @@ let clear_outliner_selection (current : logseq_model) =
     || current.outliner_selected_task_block_ids <> []
     || has_route_selection
   in
-  if not had_block_selection && not current.tasks_selection_mode then current
+  if not had_block_selection && not force_unselect && not current.tasks_selection_mode
+  then current
   else
     let node_routes =
       if not has_route_selection then current.node_routes
@@ -1858,7 +1876,7 @@ let clear_outliner_selection (current : logseq_model) =
         node_routes;
       }
     in
-    if had_block_selection then
+    if had_block_selection || force_unselect then
       enqueue_effect cleared
         (OutlinerToolbarEffect (cleared.next_effect_id, "unselect"))
     else cleared
@@ -2977,7 +2995,9 @@ let rec update (current : logseq_model) action =
   | ExpandComposer ->
     let current = if current.search_open then update current CloseSearch else current in
     let current = cancel_outliner_editing current in
-    let current = clear_outliner_selection current in
+    let current =
+      clear_outliner_selection ~force_unselect:(selection_restore_pending_ current) current
+    in
     let opened = { current with composer_expanded = true; composer_autofocus = true } in
     if current.destination = TasksDestination && current.selected_task_status = None then
       { opened with selected_task_status = default_task_status current.task_statuses; composer_task_defaulted = true }
@@ -4181,12 +4201,15 @@ and apply_core_snapshot (current : logseq_model)
     let empty_journals =
       if projection.empty_journals = current.empty_journals then current.empty_journals
       else projection.empty_journals in
+    let unselect_pending = unselect_outliner_active_ current in
     let selected_block_ids =
-      if projection.projection_outliner_selected_block_ids = current.outliner_selected_block_ids
+      if unselect_pending then []
+      else if projection.projection_outliner_selected_block_ids = current.outliner_selected_block_ids
       then current.outliner_selected_block_ids
       else projection.projection_outliner_selected_block_ids in
     let selected_task_block_ids =
-      if projection.projection_outliner_selected_task_block_ids = current.outliner_selected_task_block_ids
+      if unselect_pending then []
+      else if projection.projection_outliner_selected_task_block_ids = current.outliner_selected_task_block_ids
       then current.outliner_selected_task_block_ids
       else projection.projection_outliner_selected_task_block_ids in
     let autocomplete_candidates =
@@ -4342,6 +4365,37 @@ and apply_core_snapshot (current : logseq_model)
         pop_route search_path @ [NodeRoute node_uuid]
       | _ -> search_path
     in
+    let unselect_pending =
+      (not selected_graph_changed) && unselect_outliner_active_ current
+    in
+    let node_routes =
+      let routes =
+        if selected_graph_changed then projection.node_routes
+        else
+          List.map (fun (route : node_projection) ->
+            match List.find_opt (fun (previous : node_projection) -> previous.node_uuid = route.node_uuid) current.node_routes with
+            | None -> route
+            | Some previous ->
+              let reference_pending = projection.pending_reference_uuid = Some route.node_uuid
+                || active_projection_node_uuid <> Some route.node_uuid in
+              { route with
+                node_outliner_rows = retain_shell_contents previous.node_outliner_rows route.node_outliner_rows;
+                node_related_rows = (if reference_pending && not route.node_is_tag then previous.node_related_rows
+                  else retain_shell_contents previous.node_related_rows route.node_related_rows);
+                node_linked_reference_rows = (if reference_pending && route.node_is_tag then previous.node_linked_reference_rows
+                  else retain_shell_contents previous.node_linked_reference_rows route.node_linked_reference_rows) }) projection.node_routes
+      in
+      if not unselect_pending then routes
+      else
+        List.map
+          (fun (route : node_projection) ->
+            {
+              route with
+              node_outliner_selected_block_ids = [];
+              node_outliner_selected_task_block_ids = [];
+            })
+          routes
+    in
     let updated =
       {
         (composer_for_graph current projection.selected_graph_id) with
@@ -4395,19 +4449,7 @@ and apply_core_snapshot (current : logseq_model)
           (if card_changed then false else current.flashcard_cloze_revealed);
         flashcard_answer_revealed =
           (if card_changed then false else current.flashcard_answer_revealed);
-        node_routes = (if selected_graph_changed then projection.node_routes else
-          List.map (fun (route : node_projection) ->
-            match List.find_opt (fun (previous : node_projection) -> previous.node_uuid = route.node_uuid) current.node_routes with
-            | None -> route
-            | Some previous ->
-              let reference_pending = projection.pending_reference_uuid = Some route.node_uuid
-                || active_projection_node_uuid <> Some route.node_uuid in
-              { route with
-                node_outliner_rows = retain_shell_contents previous.node_outliner_rows route.node_outliner_rows;
-                node_related_rows = (if reference_pending && not route.node_is_tag then previous.node_related_rows
-                  else retain_shell_contents previous.node_related_rows route.node_related_rows);
-                node_linked_reference_rows = (if reference_pending && route.node_is_tag then previous.node_linked_reference_rows
-                  else retain_shell_contents previous.node_linked_reference_rows route.node_linked_reference_rows) }) projection.node_routes);
+        node_routes;
         navigation_root_rows = (if projection.node_routes = [] then projected_rows
           else if selected_graph_changed then projection.journal_outliner_rows
           else retain_shell_contents current.navigation_root_rows projection.journal_outliner_rows);
@@ -4420,8 +4462,9 @@ and apply_core_snapshot (current : logseq_model)
         outliner_autocomplete_candidates =
           snapshot_autocomplete_candidates current projection;
         outliner_selected_block_ids =
-          projection.projection_outliner_selected_block_ids;
-        outliner_selected_task_block_ids = projection.projection_outliner_selected_task_block_ids;
+          if unselect_pending then [] else projection.projection_outliner_selected_block_ids;
+        outliner_selected_task_block_ids =
+          if unselect_pending then [] else projection.projection_outliner_selected_task_block_ids;
         has_older_journals;
         outliner_section_markers = journal_section_markers projected_rows;
         outliner_rows = projected_rows;
