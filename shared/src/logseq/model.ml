@@ -2542,7 +2542,11 @@ let rec update (current : logseq_model) action =
   | SyncSucceeded -> { current with sync_state = SyncedState }
   | SyncFailed reason -> { current with sync_state = FailedState reason }
   | SetCompactEditorBar compact_editor_bar -> { current with compact_editor_bar }
-  | OpenSearch -> { (cancel_outliner_editing current) with search_open = true }
+  | OpenSearch ->
+    if current.search_open && current.search_navigation_path <> [] then
+      update current (BackSearchNavigation (List.length current.search_navigation_path))
+    else
+      { (cancel_outliner_editing current) with search_open = true }
   | ReadDocument ids ->
     enqueue_effect {current with document_find = Some (current.next_effect_id, "")}
       (DocumentTitlesEffect (current.next_effect_id, ids))
@@ -3445,8 +3449,9 @@ let rec update (current : logseq_model) action =
     end
   | ScrollHomeToTop ->
     let current =
-      if current.destination <> JournalsDestination || current.app_navigation_path <> []
-         || current.selected_page <> None then update current ShowJournals
+      if current.search_open || current.destination <> JournalsDestination
+         || current.app_navigation_path <> [] || current.selected_page <> None
+      then update current ShowJournals
       else current
     in
     { current with home_scroll_request = current.home_scroll_request + 1 }
@@ -3540,7 +3545,7 @@ let rec update (current : logseq_model) action =
        else next in
        update next (RequestAppNode target))
   | ShowJournals | ShowTasks | ShowNotifications ->
-    let current = if current.sidebar_open then update current CloseSearch else current in
+    let current = if current.search_open then update current CloseSearch else current in
     let destination = match action with ShowTasks -> TasksDestination
       | ShowNotifications -> NotificationsDestination | _ -> JournalsDestination in
     let updated =
@@ -3571,7 +3576,7 @@ let rec update (current : logseq_model) action =
   | SelectTasks ->
     { (cancel_outliner_editing current) with tasks_selection_mode = true }
   | ShowFlashcards ->
-    let current = if current.sidebar_open then update current CloseSearch else current in
+    let current = if current.search_open then update current CloseSearch else current in
     let updated =
       {
         (cancel_outliner_editing (return_to_app_root current)) with

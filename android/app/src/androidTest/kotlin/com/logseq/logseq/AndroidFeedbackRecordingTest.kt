@@ -308,6 +308,8 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                 pause()
                 ui.onNodeWithTag("search.result.$target").performClick()
                 pause()
+                ui.onNodeWithTag("button.navigation.back").performClick()
+                pause()
                 ui.onNodeWithTag("button.search.close").performClick()
                 ui.onNodeWithTag("button.sidebar").performClick()
                 pause()

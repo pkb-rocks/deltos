@@ -637,21 +637,11 @@ private fun SearchPresentation(context: LuiExtensionContext) {
         color = MaterialTheme.colorScheme.background) {
         Column {
             Column(Modifier.weight(1f)) {
-                androidx.compose.material3.TopAppBar(
-                    title = { Text(if (depth > 0) title else context.string("status-title") ?: title, maxLines = 1) },
-                    navigationIcon = {
-                        if (depth > 0) IconButton(onClick = { context.emit("back", "count" to 1) },
-                            modifier = Modifier.testTag("button.search.back")) {
-                            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, context.string("back-title") ?: "Back")
-                        }
-                    },
-                    actions = {
-                        if (depth > 0) {
-                            context.children.getOrNull(1)?.let { context.child(it) }
-                            SearchDismissButton(closeTitle, dismiss, Modifier.testTag("button.search.close"))
-                        }
-                    },
-                )
+                if (depth == 0) {
+                    androidx.compose.material3.TopAppBar(
+                        title = { Text(context.string("status-title") ?: title, maxLines = 1) },
+                    )
+                }
                 Box(Modifier.weight(1f)) { context.children.firstOrNull()?.let { context.child(it) } }
             }
             if (depth == 0) {

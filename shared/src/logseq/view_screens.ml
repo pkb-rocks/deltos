@@ -192,7 +192,9 @@ let sync_status_visible current =
   not (View_base.local_only_mode_ current || View_base.selected_graph_local_only_ current)
 
 let tasks_options_visible current =
-  View_base.tasks_destination_ current && View_base.node_navigation_inactive_ current
+  View_base.tasks_destination_ current
+  && View_base.node_navigation_inactive_ current
+  && not current.Model.search_open
 
 let open_sync_status model_source send () =
   let current = Signal.sample model_source in
@@ -253,8 +255,10 @@ let bottom_tab_row ~android ~tab_width ~action_width model_source send : t =
   let tabs = custom (fun context parent ->
     let node = Lui_ui.extension context "bottom-tab-strip" in
     let selected = Signal.cutoff Int.equal (Signal.map (fun (current : Model.logseq_model) ->
-      List.find_index (fun (destination, _, _, _, _, _) -> current.destination = destination)
-        destinations |> Option.value ~default:(-1)) model_source) in
+      if current.search_open then -1
+      else
+        List.find_index (fun (destination, _, _, _, _, _) -> current.destination = destination)
+          destinations |> Option.value ~default:(-1)) model_source) in
     let items_source = Signal.cutoff (fun (a : Model.logseq_model) (b : Model.logseq_model) ->
       a == b
       || (a.collaboration == b.collaboration
@@ -312,13 +316,18 @@ let android_bottom_tab_strip ~tab_width ~show_notifications model_source send : 
   let navigate destination action =
     let current : Model.logseq_model = Signal.sample model_source in
     let home = destination = Model.JournalsDestination in
-    let at_root = current.destination = destination && current.app_navigation_path = [] in
+    let at_root =
+      (not current.search_open)
+      && current.destination = destination
+      && current.app_navigation_path = []
+    in
     if home then
       ignore (send Model.ScrollHomeToTop)
     else if not at_root then
       ignore (send action) in
   let tab (destination, title, name, image, selected_image, action) =
-    let selected = Signal.map (fun (current : Model.logseq_model) -> current.destination = destination) model_source in
+    let selected = Signal.map (fun (current : Model.logseq_model) ->
+      (not current.search_open) && current.destination = destination) model_source in
     let label current = tab_label current name title in
     let foreground = Signal.map (fun selected -> if selected then "link" else "foreground") selected in
     let on_press _ = navigate destination action in
@@ -342,8 +351,10 @@ let android_bottom_tab_strip ~tab_width ~show_notifications model_source send : 
   custom (fun context parent ->
     let node = Lui_ui.extension context "bottom-tab-strip" in
     let selected = Signal.cutoff Int.equal (Signal.map (fun (current : Model.logseq_model) ->
-      List.find_index (fun (destination, _, _, _, _, _) -> current.destination = destination)
-        destinations |> Option.value ~default:(-1)) model_source) in
+      if current.search_open then -1
+      else
+        List.find_index (fun (destination, _, _, _, _, _) -> current.destination = destination)
+          destinations |> Option.value ~default:(-1)) model_source) in
     let items_source = Signal.cutoff (fun (a : Model.logseq_model) (b : Model.logseq_model) ->
       a == b
       || (a.collaboration == b.collaboration
@@ -607,14 +618,22 @@ let main_header_leading_content (context : Lui_ui.ui_context)
           (Signal.map
              (fun (current : Model.logseq_model) ->
                Lui_ui.host context = KotlinHost
-               && View_base.node_screen_visible_ current)
+               && ((current.search_open && current.search_navigation_path <> [])
+                   || ((not current.search_open)
+                       && View_base.node_screen_visible_ current)))
              model_source)
         (icon_button ~icon:(`app "navigation-back") ~variant:`ghost ~size:`icon
            ~width:44 ~height:44
            ~foreground:"foreground" ~label:(View_base.tr (Signal.sample model_source) "Back")
            ~accessibility_identifier:"button.navigation.back"
            ~on_press:(fun _ ->
-             ignore (send (Model.BackAppNavigation 1)))
+             let current = Signal.sample model_source in
+             let action =
+               if current.Model.search_open && current.search_navigation_path <> []
+               then Model.BackSearchNavigation 1
+               else Model.BackAppNavigation 1
+             in
+             ignore (send action))
            []);
       if_
         ~test:
@@ -698,20 +717,6 @@ let main_header_primary_action context model_source send : t =
   if uses_ios_native_header context then box []
   else if_ ~test:(Signal.map header_sync_visible model_source) (header_sync_action model_source send)
 
-let android_editor_attachment_menu_items ~visible model_source send =
-  let item icon label identifier action =
-    if_dropdown_menu_item ~test:visible
-      (dropdown_menu_item ~icon:(`app icon)
-         ~text:(View_base.tr (Signal.sample model_source) label)
-         ~accessibility_identifier:identifier
-         ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) [])
-  in
-  [
-    item "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
-    item "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
-    item "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
-  ]
-
 let active_overflow_menu model_source send : t =
  custom @@ fun context parent ->
    let page_actions_source =
@@ -745,20 +750,11 @@ let active_overflow_menu model_source send : t =
          | _ -> ())
      | None -> ())));
    let kotlin_host = Lui_ui.host context = KotlinHost in
-   let editor_active_source =
-     Signal.own_signal context.ui_scope
-       (Signal.cutoff Bool.equal
-          (Signal.map View_base.outliner_editor_active_ model_source))
-   in
    (* iOS menu items carry no icons; the Kotlin popup did. *)
    let item_icon name = if kotlin_host then Some (`app name) else None in
    mount context ?parent (View_property.with_add_property_picker model_source raw_source send (fun _ add_property add_picker ->
    let entries =
-     (if kotlin_host then
-        android_editor_attachment_menu_items ~visible:editor_active_source
-          model_source send
-      else [])
-     @ [ if_dropdown_menu_item ~test:page_actions_source
+     [ if_dropdown_menu_item ~test:page_actions_source
          (if kotlin_host then
             dropdown_menu_item
               ~text_signal:
@@ -896,6 +892,20 @@ let main_header_connection model_source send : t = custom @@ fun context parent 
     mount context ?parent (reactive (fun selecting ->
       if selecting then selection_done model_source send else controls) selecting)
 
+let android_editor_attachment_menu_items ~visible model_source send =
+  let item icon label identifier action =
+    if_dropdown_menu_item ~test:visible
+      (dropdown_menu_item ~icon:(`app icon)
+         ~text:(View_base.tr (Signal.sample model_source) label)
+         ~accessibility_identifier:identifier
+         ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) [])
+  in
+  [
+    item "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
+    item "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
+    item "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
+  ]
+
 let android_unified_overflow_menu model_source send : t =
  custom @@ fun context parent ->
    let own source = Signal.own_signal context.ui_scope source in
@@ -919,7 +929,9 @@ let android_unified_overflow_menu model_source send : t =
    in
    let notifications_options_source =
      own (Signal.map (fun current ->
-       View_collaboration.notification_root current && View_collaboration.ready current) model_source)
+       (not current.Model.search_open)
+       && View_collaboration.notification_root current
+       && View_collaboration.ready current) model_source)
    in
    let raw_source = own (Signal.map (fun current ->
      if not (View_base.active_page_actions_visible_ current) then ""
@@ -1065,12 +1077,13 @@ let android_unified_overflow_menu model_source send : t =
    ]))
 
 let android_bottom_bar_visible (current : Model.logseq_model) =
-  not current.search_open
+  (not current.search_open || current.search_navigation_path <> [])
   && View_base.graph_selected_ current
   && not (View_base.graph_loading_visible_ current)
   && not (View_base.graph_picker_visible_ current)
 
 let android_bottom_bar_outer_fixed = 16 + 16 + 44 * 3 + 4
+let android_bottom_bar_min_tab_width = 40
 let android_compact_editor_controls_width = 44 * 2 + 2
 
 let android_effective_bottom_bar_width (current : Model.logseq_model) =
@@ -1080,25 +1093,40 @@ let android_effective_bottom_bar_width (current : Model.logseq_model) =
     max 0 (viewport - docked_width)
   else viewport
 
+let android_bottom_bar_single_row_fits (current : Model.logseq_model) =
+  let count = if sync_status_visible current then 3 else 2 in
+  let effective = android_effective_bottom_bar_width current in
+  effective - android_bottom_bar_outer_fixed >= count * android_bottom_bar_min_tab_width
+
 let android_compact_editor_fits_inline (current : Model.logseq_model) =
   let count = if sync_status_visible current then 3 else 2 in
   let effective = android_effective_bottom_bar_width current in
-  effective - android_bottom_bar_outer_fixed - android_compact_editor_controls_width >= count * 40
+  effective - android_bottom_bar_outer_fixed - android_compact_editor_controls_width
+  >= count * android_bottom_bar_min_tab_width
 
 let android_persistent_bottom_bar (context : Lui_ui.ui_context) shell_model model_source send : t =
+  let single_row_source =
+    Signal.cutoff Bool.equal (Signal.map android_bottom_bar_single_row_fits shell_model)
+  in
   let tab_layout = Signal.cutoff (=) (Signal.map (fun (current : Model.logseq_model) ->
     let show_notifications = sync_status_visible current in
     let count = if show_notifications then 3 else 2 in
     let effective = android_effective_bottom_bar_width current in
-    let reserved_middle =
-      if current.compact_editor_bar
-         && View_outliner.editing_task_block_active current
-         && android_compact_editor_fits_inline current
-      then android_compact_editor_controls_width
-      else 0
+    let tab_width =
+      if android_bottom_bar_single_row_fits current then
+        let reserved_middle =
+          if current.compact_editor_bar
+             && View_outliner.editing_task_block_active current
+             && android_compact_editor_fits_inline current
+          then android_compact_editor_controls_width
+          else 0
+        in
+        let available = effective - android_bottom_bar_outer_fixed - reserved_middle in
+        max android_bottom_bar_min_tab_width (min 48 (available / count))
+      else
+        let available_tabs = effective - 16 - 4 in
+        max 36 (min 48 (available_tabs / count))
     in
-    let available = effective - android_bottom_bar_outer_fixed - reserved_middle in
-    let tab_width = max 32 (min 48 (available / count)) in
     tab_width, show_notifications) model_source) in
   let middle_mode = Signal.cutoff (=) (Signal.map (fun (current : Model.logseq_model) ->
     if View_base.outliner_editor_active_ current then
@@ -1115,12 +1143,20 @@ let android_persistent_bottom_bar (context : Lui_ui.ui_context) shell_model mode
     ~accessibility_identifier:"container.bottom.bar"
     [
       separator [];
+      if_ ~test:(Signal.map not single_row_source)
+        (row ~main:`center ~cross:`center ~padding_horizontal:8 ~padding_vertical:2
+           ~accessibility_identifier:"row.bottom.tabs"
+           [
+             reactive (fun (tab_width, show_notifications) ->
+               android_bottom_tab_strip ~tab_width ~show_notifications shell_model send) tab_layout;
+           ]);
       row ~grow:1.0 ~gap:4 ~cross:`center ~padding_horizontal:8 ~padding_vertical:4
         ~accessibility_identifier:"row.bottom.capture"
         [
           main_header_leading context shell_model send;
-          reactive (fun (tab_width, show_notifications) ->
-            android_bottom_tab_strip ~tab_width ~show_notifications shell_model send) tab_layout;
+          if_ ~test:single_row_source
+            (reactive (fun (tab_width, show_notifications) ->
+               android_bottom_tab_strip ~tab_width ~show_notifications shell_model send) tab_layout);
           box ~grow:1.0
             [
               reactive (function
@@ -1157,11 +1193,9 @@ let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) mode
       &&
       if current.compact_editor_bar then
         View_outliner.editing_task_block_active current
-        && (not (android_compact_editor_fits_inline current)
-            || (current.search_open && current.search_navigation_path <> []))
+        && not (android_compact_editor_fits_inline current)
       else
-        android_effective_bottom_bar_width current < 600
-        || (current.search_open && current.search_navigation_path <> [])) model_source) in
+        android_effective_bottom_bar_width current < 600) model_source) in
     let compact_source = Signal.cutoff Bool.equal (Signal.map (fun (current : Model.logseq_model) ->
       current.compact_editor_bar) shell_model) in
     column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0
@@ -1189,8 +1223,10 @@ let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) mode
              [
                separator [];
                row ~cross:`center ~gap:4 ~padding_horizontal:8 ~padding_vertical:4
+                 ~accessibility_identifier:"row.outliner.selection-chrome"
                  [
-                   View_outliner.outliner_selection_toolbar shell_model send;
+                   box ~grow:1.0
+                     [ View_outliner.outliner_selection_toolbar shell_model send ];
                    selection_done shell_model send;
                  ];
              ]);
@@ -1396,10 +1432,6 @@ let native_search_view ?base (_context : Lui_ui.ui_context) model_source send :
              ~source:(Signal.map View_base.search_node_routes shell_model) send;
          ])
      in
-     ignore (mount context ~parent:node (if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
-       current.search_open && current.search_navigation_path <> []) shell_model)
-       (reactive (fun selecting -> if selecting then selection_done shell_model send
-          else active_overflow_menu shell_model send) (Signal.map header_selection_active shell_model))));
      node
    else (
      ignore

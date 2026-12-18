@@ -12422,7 +12422,24 @@ let kotlin_compact_vs_full_editor_bar_and_unified_overflow () =
   flush application;
   check ~msg:"selection toolbar visible in bottom chrome" (find "toolbar.outliner.selection" <> -1);
   check ~msg:"selection Done button visible without top header" (find "button.outliner.selection.done" <> -1);
-  check ~msg:"persistent bottom bar stays mounted during selection" (find "container.bottom.bar" <> -1)
+  check ~msg:"persistent bottom bar stays mounted during selection" (find "container.bottom.bar" <> -1);
+  let selection_row = find "row.outliner.selection-chrome" in
+  check ~msg:"selection chrome row mounts" (selection_row <> -1);
+  let row_children = children renderer selection_row in
+  check_eq ~msg:"selection chrome has toolbar wrapper + Done" (List.length row_children) 2;
+  let wrapper = List.nth row_children 0 in
+  let done_btn = List.nth row_children 1 in
+  check ~msg:"selection wrapper hosts selection toolbar"
+    (descendant_with_identifier renderer wrapper "surface.outliner.selection-toolbar" <> -1);
+  check_eq ~msg:"selection wrapper has grow=1.0 so Done keeps reserved width"
+    (property_float renderer wrapper Lui_protocol.GrowValue) 1.0;
+  check_eq ~msg:"selection trailing sibling is Done button"
+    (property_string renderer done_btn Lui_protocol.AccessibilityIdentifier)
+    "button.outliner.selection.done";
+  check_eq ~msg:"selection Done button stays unweighted"
+    (property_float renderer done_btn Lui_protocol.GrowValue) (-1.0);
+  check_eq ~msg:"selection Done button reserves 44dp width"
+    (property_int renderer done_btn Lui_protocol.WidthValue) 44
 
 let open_search_cancels_active_outliner_editing () =
   let editing =
@@ -12479,6 +12496,8 @@ let kotlin_search_result_page_overflow_exposes_editor_attachments () =
     send application (Model.SetCompactEditorBar compact);
     send application (Model.ApplyViewportWidth 390);
     send application (Model.ApplyCoreSnapshot (projection ~route_open:false `None));
+    (* Open search from Tasks to ensure pushed search routes do not leak Tasks menu items *)
+    send application Model.ShowTasks;
     send application Model.OpenSearch;
     send application (Model.ChangeSearchQuery "Search");
     send application (Model.ApplyCoreSnapshot (projection ~route_open:false `None));
@@ -12488,13 +12507,34 @@ let kotlin_search_result_page_overflow_exposes_editor_attachments () =
     let search = extension_node application "native-search-presentation" in
     check ~msg:(mode_label ^ " search screen rendered")
       (descendant_with_identifier renderer search "screen.search" <> -1);
+    check_eq ~msg:(mode_label ^ " hides bottom bar on search root (depth 0)")
+      (descendant_with_identifier renderer root "container.bottom.bar") (-1);
     send application (Model.RequestSearchNode "page-1");
     send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Plain));
     flush application;
-    check_eq ~msg:(mode_label ^ " hides persistent bottom bar inside search")
-      (descendant_with_identifier renderer root "container.bottom.bar") (-1);
-    let overflow = descendant_with_identifier renderer search "button.overflow-menu" in
-    check ~msg:(mode_label ^ " mounts search page overflow menu") (overflow <> -1);
+    check_eq ~msg:(mode_label ^ " search presentation mounts only content without top-bar chrome")
+      (List.length (children renderer search)) 1;
+    let bar = descendant_with_identifier renderer root "container.bottom.bar" in
+    check ~msg:(mode_label ^ " mounts persistent bottom bar on pushed search result page")
+      (bar <> -1);
+    check ~msg:(mode_label ^ " shows Back button inside persistent bottom bar")
+      (descendant_with_identifier renderer bar "button.navigation.back" <> -1);
+    check_eq ~msg:(mode_label ^ " hides Sidebar button on pushed search result page")
+      (descendant_with_identifier renderer bar "button.sidebar") (-1);
+    let overflow = descendant_with_identifier renderer bar "button.overflow-menu" in
+    check ~msg:(mode_label ^ " mounts unified overflow menu in persistent bottom bar")
+      (overflow <> -1);
+    check ~msg:(mode_label ^ " search overflow exposes New page")
+      (descendant_with_identifier renderer overflow "button.overflow.new-page" <> -1);
+    check ~msg:(mode_label ^ " search overflow exposes Sync status")
+      (descendant_with_identifier renderer overflow "sync.disconnected" <> -1
+       || descendant_with_identifier renderer overflow "sync.connected" <> -1);
+    check ~msg:(mode_label ^ " search overflow exposes page Delete")
+      (descendant_with_identifier renderer overflow "button.page.delete" <> -1);
+    check_eq ~msg:(mode_label ^ " search overflow omits journal calendar")
+      (descendant_with_identifier renderer overflow "button.journal-calendar") (-1);
+    check_eq ~msg:(mode_label ^ " search overflow omits Tasks filter options")
+      (descendant_with_identifier renderer overflow "tasks.menu.select") (-1);
     List.iter
       (fun id ->
          check ~msg:(mode_label ^ " search overflow exposes " ^ id ^ " while editing")
@@ -12511,27 +12551,35 @@ let kotlin_search_result_page_overflow_exposes_editor_attachments () =
       (List.exists
          (function Model.OutlinerToolbarEffect (_, "camera") -> true | _ -> false)
          (App.model application).pending_effects);
-    if compact then
+    if compact then begin
       check_eq ~msg:"compact search page omits empty chrome strip for plain blocks"
-        (descendant_with_identifier renderer root "container.outliner.editor-chrome") (-1)
-    else
-      check ~msg:"touch search page mounts full editor toolbar for plain blocks"
-        (descendant_with_identifier renderer root "toolbar.outliner.editor" <> -1);
+        (descendant_with_identifier renderer root "container.outliner.editor-chrome") (-1);
+      check_eq ~msg:"compact search page omits inline task controls for plain blocks"
+        (descendant_with_identifier renderer bar "toolbar.outliner.editor.compact") (-1)
+    end else
+      check ~msg:"touch search page mounts full editor toolbar above persistent bottom bar"
+        (descendant_with_identifier renderer (descendant_with_identifier renderer root "container.outliner.editor-chrome")
+           "toolbar.outliner.editor" <> -1);
     send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Task));
     flush application;
     if compact then begin
-      let chrome = descendant_with_identifier renderer root "container.outliner.editor-chrome" in
-      check ~msg:"compact search page mounts Scheduled/Deadline strip for task blocks" (chrome <> -1);
-      check ~msg:"compact search page strip exposes Scheduled"
-        (descendant_with_identifier renderer chrome "button.outliner.editor.scheduled" <> -1);
-      check ~msg:"compact search page strip exposes Deadline"
-        (descendant_with_identifier renderer chrome "button.outliner.editor.deadline" <> -1)
+      let compact_bar = descendant_with_identifier renderer bar "toolbar.outliner.editor.compact" in
+      check ~msg:"compact search page mounts task controls inline inside bottom bar at 390dp"
+        (compact_bar <> -1);
+      check ~msg:"compact search page inline bar exposes Scheduled"
+        (descendant_with_identifier renderer compact_bar "button.outliner.editor.scheduled" <> -1);
+      check ~msg:"compact search page inline bar exposes Deadline"
+        (descendant_with_identifier renderer compact_bar "button.outliner.editor.deadline" <> -1);
+      check_eq ~msg:"compact search page at 390dp omits above-bar chrome strip"
+        (descendant_with_identifier renderer root "container.outliner.editor-chrome") (-1)
     end;
     send application (Model.ApplyCoreSnapshot (projection ~route_open:true `None));
     flush application;
-    let overflow_idle = descendant_with_identifier renderer search "button.overflow-menu" in
+    let overflow_idle = descendant_with_identifier renderer bar "button.overflow-menu" in
     check ~msg:(mode_label ^ " search overflow remains mounted after editing ends")
       (overflow_idle <> -1);
+    check ~msg:(mode_label ^ " idle search overflow keeps New page")
+      (descendant_with_identifier renderer overflow_idle "button.overflow.new-page" <> -1);
     List.iter
       (fun id ->
          check_eq ~msg:(mode_label ^ " search overflow hides " ^ id ^ " after editing ends")
@@ -12540,7 +12588,67 @@ let kotlin_search_result_page_overflow_exposes_editor_attachments () =
         "button.outliner.editor.camera";
         "button.outliner.editor.audio";
         "button.outliner.editor.attachment";
-      ]
+      ];
+    if not compact then begin
+      (* Bottom bar Back returns to search results (depth 0) *)
+      let back_btn = descendant_with_identifier renderer bar "button.navigation.back" in
+      dispatch application (Lui_protocol.Press back_btn);
+      flush application;
+      let m_back = App.model application in
+      check ~msg:"Back on pushed search page keeps search open" m_back.search_open;
+      check_eq ~msg:"Back on pushed search page pops route" m_back.search_navigation_path [];
+      check_eq ~msg:"depth 0 hides bottom bar again after Back"
+        (descendant_with_identifier renderer root "container.bottom.bar") (-1);
+      (* Bottom bar Search from a pushed search route returns to search results (depth 0) preserving query *)
+      send application (Model.RequestSearchNode "page-1");
+      send application (Model.ApplyCoreSnapshot (projection ~route_open:true `None));
+      flush application;
+      let search_btn = descendant_with_identifier renderer root "button.search" in
+      dispatch application (Lui_protocol.Press search_btn);
+      flush application;
+      let m_search = App.model application in
+      check ~msg:"Search button on pushed search page keeps search open" m_search.search_open;
+      check_eq ~msg:"Search button on pushed search page preserves query" m_search.search_query "Search";
+      check_eq ~msg:"Search button on pushed search page pops to search root"
+        m_search.search_navigation_path [];
+      (* Bottom bar Tasks tab closes active search even when Tasks was previously active *)
+      send application (Model.RequestSearchNode "page-1");
+      send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Plain));
+      flush application;
+      let strip = extension_node application "bottom-tab-strip" in
+      dispatch application
+        (Lui_protocol.ExtensionEvent
+           (strip, "bottom-tab-strip", "select",
+            Lui_protocol.String_map.of_list [ "index", Lui_protocol.IntValue 1 ]));
+      flush application;
+      let m_tasks = App.model application in
+      check ~msg:"tapping Tasks tab on pushed search page closes search" (not m_tasks.search_open);
+      check_eq ~msg:"tapping Tasks tab clears search path" m_tasks.search_navigation_path [];
+      check_eq ~msg:"tapping Tasks tab keeps TasksDestination" m_tasks.destination Model.TasksDestination;
+      check ~msg:"tapping Tasks tab enqueues CloseSearchNodeEffect"
+        (List.exists (function Model.CloseSearchNodeEffect (_, "page-1") -> true | _ -> false)
+           m_tasks.pending_effects);
+      (* Bottom bar Home tab closes pushed search route and cancels active editing *)
+      send application Model.OpenSearch;
+      send application (Model.RequestSearchNode "page-1");
+      send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Plain));
+      flush application;
+      let home_btn = descendant_with_identifier renderer root "tab.bottom.home" in
+      dispatch application (Lui_protocol.Press home_btn);
+      flush application;
+      let m_home = App.model application in
+      check ~msg:"tapping Home tab on pushed search page closes search" (not m_home.search_open);
+      check_eq ~msg:"tapping Home tab clears search path" m_home.search_navigation_path [];
+      check_eq ~msg:"tapping Home tab cancels editing" m_home.outliner_editing None;
+      check_eq ~msg:"tapping Home tab navigates to JournalsDestination"
+        m_home.destination Model.JournalsDestination;
+      check ~msg:"tapping Home tab enqueues CancelOutlinerEditingEffect"
+        (List.exists (function Model.CancelOutlinerEditingEffect _ -> true | _ -> false)
+           m_home.pending_effects);
+      check ~msg:"tapping Home tab enqueues CloseSearchNodeEffect"
+        (List.exists (function Model.CloseSearchNodeEffect (_, "page-1") -> true | _ -> false)
+           m_home.pending_effects)
+    end
   ) [ false; true ]
 
 let expand_composer_closes_active_search_and_shows_composer () =
@@ -12664,11 +12772,34 @@ let kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsive
   let renderer = Lui_app.runtime application in
   let root = Lui_app.root_node application in
   let find id = descendant_with_identifier renderer root id in
-  let check_task_layout ~msg ~effective_width ~expect_inline ~expected_tab_width ~tab_count =
+  let check_task_layout ~msg ~effective_width ~expect_stacked ~expect_inline ~expected_tab_width ~tab_count =
     let bottom_bar = find "container.bottom.bar" in
+    let capture_row = descendant_with_identifier renderer bottom_bar "row.bottom.capture" in
+    let tabs_row = descendant_with_identifier renderer bottom_bar "row.bottom.tabs" in
     let tabs_group = descendant_with_identifier renderer bottom_bar "group.bottom.tabs" in
     let strip_width = property_int renderer tabs_group Lui_protocol.WidthValue in
     check_eq ~msg:(msg ^ " tab strip width") strip_width (tab_count * expected_tab_width + 4);
+    if expect_stacked then begin
+      check ~msg:(msg ^ " stacks tabs into row.bottom.tabs") (tabs_row <> -1);
+      check ~msg:(msg ^ " places group.bottom.tabs inside row.bottom.tabs")
+        (descendant_with_identifier renderer tabs_row "group.bottom.tabs" <> -1);
+      check_eq ~msg:(msg ^ " removes group.bottom.tabs from row.bottom.capture")
+        (descendant_with_identifier renderer capture_row "group.bottom.tabs") (-1);
+      check ~msg:(msg ^ " stacked tabs fit within effective width")
+        (strip_width + 16 <= effective_width);
+      check ~msg:(msg ^ " stacked capture row fits sidebar/search/overflow within effective width")
+        (16 + 12 + 44 * 3 <= effective_width);
+      check ~msg:(msg ^ " stacked capture row keeps sidebar button")
+        (descendant_with_identifier renderer capture_row "button.sidebar" <> -1);
+      check ~msg:(msg ^ " stacked capture row keeps search button")
+        (descendant_with_identifier renderer capture_row "button.search" <> -1);
+      check ~msg:(msg ^ " stacked capture row keeps overflow menu")
+        (descendant_with_identifier renderer capture_row "button.overflow-menu" <> -1)
+    end else begin
+      check_eq ~msg:(msg ^ " uses single-row bottom bar without row.bottom.tabs") tabs_row (-1);
+      check ~msg:(msg ^ " keeps group.bottom.tabs inside row.bottom.capture")
+        (descendant_with_identifier renderer capture_row "group.bottom.tabs" <> -1)
+    end;
     if expect_inline then begin
       check ~msg:(msg ^ " renders compact controls inline in bottom bar")
         (descendant_with_identifier renderer bottom_bar "toolbar.outliner.editor.compact" <> -1);
@@ -12685,8 +12816,9 @@ let kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsive
         (descendant_with_identifier renderer chrome "button.outliner.editor.scheduled" <> -1);
       check ~msg:(msg ^ " above-bar strip shows Deadline")
         (descendant_with_identifier renderer chrome "button.outliner.editor.deadline" <> -1);
-      check ~msg:(msg ^ " outer bar + tabs fit within effective width")
-        (164 + strip_width <= effective_width)
+      if not expect_stacked then
+        check ~msg:(msg ^ " outer bar + tabs fit within effective width")
+          (164 + strip_width <= effective_width)
     end
   in
   (* Non-task block at narrow widths must not mount an empty above-bar strip *)
@@ -12702,44 +12834,54 @@ let kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsive
   (* Synced graph (3 tabs including Notifications) with task block *)
   apply_editing "sync-1" editing_task;
   List.iter
-    (fun (width, expect_inline, expected_tab_width, label) ->
+    (fun (width, expect_stacked, expect_inline, expected_tab_width, label) ->
        send application (Model.ApplyViewportWidth width);
        flush application;
        check_task_layout ~msg:("synced " ^ label) ~effective_width:width
-         ~expect_inline ~expected_tab_width ~tab_count:3)
+         ~expect_stacked ~expect_inline ~expected_tab_width ~tab_count:3)
     [
-      (320, false, 48, "320dp");
-      (360, false, 48, "360dp");
-      (390, true, 44, "390dp");
-      (412, true, 48, "412dp");
-      (312, false, 48, "scaled-312dp");
-      (278, false, 36, "scaled-278dp");
+      (320, false, false, 48, "320dp");
+      (360, false, false, 48, "360dp");
+      (390, false, true, 44, "390dp");
+      (412, false, true, 48, "412dp");
+      (312, false, false, 48, "scaled-312dp");
+      (288, false, false, 40, "boundary-288dp");
+      (278, true, false, 48, "scaled-278dp");
+      (257, true, false, 48, "412dp-at-160pct-257dp");
+      (243, true, false, 48, "390dp-at-160pct-243dp");
+      (225, true, false, 48, "360dp-at-160pct-225dp");
+      (200, true, false, 48, "320dp-at-160pct-200dp");
     ];
-  (* 600dp with docked sidebar open leaves 360dp effective pane width -> fallback for 3 tabs *)
+  (* 600dp and 680dp with docked sidebar open leave 360dp effective pane width -> single-row fallback for 3 tabs *)
   send application (Model.ApplyViewportWidth 600);
   send application Model.OpenSidebar;
   apply_editing "sync-1" editing_task;
   flush application;
   check_task_layout ~msg:"600dp docked sidebar" ~effective_width:360
-    ~expect_inline:false ~expected_tab_width:48 ~tab_count:3;
+    ~expect_stacked:false ~expect_inline:false ~expected_tab_width:48 ~tab_count:3;
   send application (Model.ApplyViewportWidth 680);
   flush application;
   check_task_layout ~msg:"680dp docked sidebar" ~effective_width:360
-    ~expect_inline:false ~expected_tab_width:48 ~tab_count:3;
+    ~expect_stacked:false ~expect_inline:false ~expected_tab_width:48 ~tab_count:3;
   send application Model.CloseSidebar;
   flush application;
   check_task_layout ~msg:"680dp sidebar closed" ~effective_width:680
-    ~expect_inline:true ~expected_tab_width:48 ~tab_count:3;
-  (* Local-only graph (2 tabs): 320dp falls back, 360dp fits inline *)
+    ~expect_stacked:false ~expect_inline:true ~expected_tab_width:48 ~tab_count:3;
+  (* Local-only graph (2 tabs): 320/257dp single-row, <=243dp stacked, 360dp inline *)
   apply_editing "local-1" editing_task;
-  send application (Model.ApplyViewportWidth 320);
-  flush application;
-  check_task_layout ~msg:"local 320dp" ~effective_width:320
-    ~expect_inline:false ~expected_tab_width:48 ~tab_count:2;
-  send application (Model.ApplyViewportWidth 360);
-  flush application;
-  check_task_layout ~msg:"local 360dp" ~effective_width:360
-    ~expect_inline:true ~expected_tab_width:48 ~tab_count:2
+  List.iter
+    (fun (width, expect_stacked, expect_inline, expected_tab_width, label) ->
+       send application (Model.ApplyViewportWidth width);
+       flush application;
+       check_task_layout ~msg:("local " ^ label) ~effective_width:width
+         ~expect_stacked ~expect_inline ~expected_tab_width ~tab_count:2)
+    [
+      (360, false, true, 48, "360dp");
+      (320, false, false, 48, "320dp");
+      (257, false, false, 44, "412dp-at-160pct-257dp");
+      (243, true, false, 48, "390dp-at-160pct-243dp");
+      (200, true, false, 48, "320dp-at-160pct-200dp");
+    ]
 
 let cases =
   [
