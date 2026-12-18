@@ -22,6 +22,18 @@ internal object NativeEditorInput {
     fun flush() { pending?.invoke() }
 }
 
+internal fun shouldFlushEditorInputBeforeDispatch(event: LuiEvent): Boolean = when (event) {
+    is LuiEvent.Press -> true
+    is LuiEvent.Extension -> when (event.identifier) {
+        "bottom-tab-strip" -> event.name == "select"
+        "native-navigation-stack" -> event.name == "back"
+        "sidebar-overlay" -> true
+        "native-search-presentation" -> event.name == "present"
+        else -> false
+    }
+    else -> false
+}
+
 // Kotlin port of the former lui_dispatch.dart: LUI events → native
 // bridge calls, including the extension (text, value) extraction the OCaml
 // side reinterprets by identifier/name.

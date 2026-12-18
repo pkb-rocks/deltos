@@ -46,8 +46,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import android.content.Context
+import android.hardware.input.InputManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.logseq.logseq.AudioRecordingService
+import com.logseq.logseq.isPhysicalHardwareKeyEvent
+import com.logseq.logseq.readHardwareKeyboardSnapshot
 import com.logseq.logseq.R
 import java.util.Locale
 import com.logseq.logseq.BuildConfig
@@ -164,6 +171,36 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
         }
     }
     val appearance = runtime.editorAppearance.value
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(appearance.hardwareKeyboardBarMode) {
+        runtime.updateHardwareKeyboardBarMode(appearance.hardwareKeyboardBarMode)
+    }
+    LaunchedEffect(configuration, imeVisible) {
+        runtime.updateHardwareKeyboardSnapshot(
+            readHardwareKeyboardSnapshot(context, configuration, softwareImeVisible = imeVisible),
+        )
+    }
+    DisposableEffect(context, runtime) {
+        val inputManager = context.getSystemService(InputManager::class.java)
+        val listener = object : InputManager.InputDeviceListener {
+            private fun refresh() {
+                val rootInsets = ViewCompat.getRootWindowInsets(
+                    (context as? android.app.Activity)?.window?.decorView ?: return,
+                )
+                val softIme = rootInsets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                runtime.updateHardwareKeyboardSnapshot(
+                    readHardwareKeyboardSnapshot(context, context.resources.configuration, softwareImeVisible = softIme),
+                )
+            }
+            override fun onInputDeviceAdded(deviceId: Int) = refresh()
+            override fun onInputDeviceRemoved(deviceId: Int) = refresh()
+            override fun onInputDeviceChanged(deviceId: Int) = refresh()
+        }
+        inputManager?.registerInputDeviceListener(listener, Handler(Looper.getMainLooper()))
+        onDispose { inputManager?.unregisterInputDeviceListener(listener) }
+    }
     val (unscaledDensity, appDensity) = rememberScaledAppDensity(appearance.uiPercent)
     val uiLanguage = rememberDeltosUiLanguage(runtime.effectiveLanguage)
     val documentFindStrings = rememberDocumentFindStrings(uiLanguage)
@@ -248,6 +285,12 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                             .padding(padding)
                             .consumeWindowInsets(padding)
                             .logseqContentHostInsets()
+                            .onPreviewKeyEvent { event ->
+                                if (isPhysicalHardwareKeyEvent(event.nativeKeyEvent)) {
+                                    runtime.recordHardwareKeyActivity()
+                                }
+                                false
+                            }
                             .editorShortcuts(runtime::handleEditorShortcut),
                     ) {
                         runtime.backend.Content(rootId)

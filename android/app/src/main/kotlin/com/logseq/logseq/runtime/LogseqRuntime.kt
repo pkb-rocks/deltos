@@ -67,6 +67,34 @@ internal class LogseqRuntime(
     val editorAppearance = com.logseq.logseq.EditorAppearancePreferences(activity)
     var editorAppearanceOpen by mutableStateOf(false)
         private set
+    private val hardwareKeyboardBarResolver = com.logseq.logseq.HardwareKeyboardBarResolver(
+        initialMode = editorAppearance.value.hardwareKeyboardBarMode,
+        initialSnapshot = com.logseq.logseq.readHardwareKeyboardSnapshot(activity),
+    )
+    private var lastSentCompactEditorBar: Boolean? = null
+
+    private fun syncCompactEditorBar(force: Boolean = false) {
+        val compact = hardwareKeyboardBarResolver.resolve()
+        if (!force && lastSentCompactEditorBar == compact) return
+        if (!ownsCore) return
+        lastSentCompactEditorBar = compact
+        hostUpdateAsync("compact-editor-bar", compact.toString())
+    }
+
+    fun updateHardwareKeyboardBarMode(mode: com.logseq.logseq.HardwareKeyboardBarMode) {
+        hardwareKeyboardBarResolver.updateMode(mode)
+        syncCompactEditorBar()
+    }
+
+    fun updateHardwareKeyboardSnapshot(snapshot: com.logseq.logseq.HardwareKeyboardSnapshot) {
+        hardwareKeyboardBarResolver.updateSnapshot(snapshot)
+        syncCompactEditorBar()
+    }
+
+    fun recordHardwareKeyActivity() {
+        hardwareKeyboardBarResolver.recordHardwareKeyActivity()
+        syncCompactEditorBar()
+    }
 
     fun closeEditorAppearance() {
         editorAppearanceOpen = false
@@ -91,6 +119,11 @@ internal class LogseqRuntime(
                 com.logseq.logseq.ui.DocumentFind.close()
                 NativeEditorInput.flush()
                 hostUpdateAsync("open-search", "null")
+            }
+            com.logseq.logseq.EditorShortcutAction.NewPage -> {
+                com.logseq.logseq.ui.DocumentFind.close()
+                NativeEditorInput.flush()
+                hostUpdateAsync("open-capture", "null")
             }
             com.logseq.logseq.EditorShortcutAction.Help -> com.logseq.logseq.ui.ShortcutHelp.visible = true
         }
@@ -312,6 +345,9 @@ internal class LogseqRuntime(
                     for (update in savedStorage.startupHostUpdates) {
                         deliverPatch(bridge.applyHostUpdate(update.kind, update.payload))
                     }
+                    val initialCompact = hardwareKeyboardBarResolver.resolve()
+                    lastSentCompactEditorBar = initialCompact
+                    deliverPatch(bridge.applyHostUpdate("compact-editor-bar", initialCompact.toString()))
                     InitialState(savedStorage, root, authenticationCode == 3, pendingWidgetBlock)
                 }
                 isOpeningInitialWidgetBlock = hasInitialWidgetBlock
@@ -482,8 +518,8 @@ internal class LogseqRuntime(
     // --- LUI event dispatch ---
 
     private fun dispatch(event: LuiEvent) {
-        // Pending editor text must reach the core before the press it precedes.
-        if (event is LuiEvent.Press) NativeEditorInput.flush()
+        // Pending editor text must reach the core before navigation or press actions.
+        if (shouldFlushEditorInputBeforeDispatch(event)) NativeEditorInput.flush()
         NativeCoreThread.execute { dispatchLuiEvent(event, bridge) }
         launchDrain()
     }

@@ -74,6 +74,7 @@ type host_update =
   | Open_node of string
   | Open_pdf of string * string * string
   | Asset_preview_resolved of string * string
+  | Compact_editor_bar of bool
 
 let string_field name value = Util.to_string (Util.member name value)
 let bool_field name value = Util.to_bool (Util.member name value)
@@ -189,6 +190,7 @@ let decode kind payload =
       Ok
         (Asset_preview_resolved
            (string_field "title" value, string_field "path" value))
+    | "compact-editor-bar" -> Ok (Compact_editor_bar (Util.to_bool value))
     | _ -> Error ("Unsupported host update: " ^ kind)
   with
   | Yojson.Json_error message -> Error ("Invalid host update JSON: " ^ message)

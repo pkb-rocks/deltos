@@ -44,6 +44,8 @@ let simple_host_updates () =
   check_eq (Ok (Composer_draft "\xE7\xA8\x8D\xE5\x90\x8E\xE5\xA4\x84\xE7\x90\x86\nsecond line"))
     (decode "composer-draft" "\"\xE7\xA8\x8D\xE5\x90\x8E\xE5\xA4\x84\xE7\x90\x86\\nsecond line\"");
   check_eq (Ok (Graph_loading true)) (decode "graph-loading" "true");
+  check_eq (Ok (Compact_editor_bar true)) (decode "compact-editor-bar" "true");
+  check_eq (Ok (Compact_editor_bar false)) (decode "compact-editor-bar" "false");
   check_eq (Ok Save_ui_session) (decode "save-ui-session" "null");
   check_eq (Ok (Open_quick_action "capture"))
     (decode "open-quick-action" "\"capture\"")
@@ -108,6 +110,7 @@ let invalid_updates_are_classified () =
     [
       ("open-capture", "{", "Invalid host update JSON: ");
       ("graph-loading", "\"yes\"", "Invalid graph-loading host update: ");
+      ("compact-editor-bar", "\"yes\"", "Invalid compact-editor-bar host update: ");
       ("settings", "{}", "Invalid settings host update: ");
       ( "local-graph-ids"
       , "[\"a\",1]"

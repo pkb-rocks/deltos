@@ -30,5 +30,10 @@
     <string name="editor_cursor_steady_state">Steady</string>
     <string name="editor_cursor_blinking_state">Blinking</string>
     <string name="editor_cursor_hint">A steady cursor is recommended for e-paper. All shapes insert text.</string>
+    <string name="editor_toolbar_section">Editor toolbar</string>
+    <string name="editor_toolbar_auto">Auto</string>
+    <string name="editor_toolbar_compact">Always compact</string>
+    <string name="editor_toolbar_full">Always full</string>
+    <string name="editor_toolbar_hint">Auto hides touch editing controls when a physical keyboard is connected.</string>
     <string name="editor_done">Done</string>
 </resources>

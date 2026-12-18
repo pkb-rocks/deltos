@@ -188,6 +188,16 @@ let search_screen ?cross model_source send : t =
         (search_result_list model_source send);
     ]
 
+let sync_status_visible current =
+  not (View_base.local_only_mode_ current || View_base.selected_graph_local_only_ current)
+
+let tasks_options_visible current =
+  View_base.tasks_destination_ current && View_base.node_navigation_inactive_ current
+
+let open_sync_status model_source send () =
+  let current = Signal.sample model_source in
+  ignore (send (if current.Model.authentication_state = "signedIn" then Model.OpenSyncDetails else Model.SignIn))
+
 let uses_ios_native_header context =
   Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost
 
@@ -282,6 +292,91 @@ let bottom_tab_row ~android ~tab_width ~action_width model_source send : t =
   row ~grow:1.0 ~gap:8 ~main:`space_between ~cross:`center
     ~accessibility_identifier:"row.bottom.capture" [tabs; actions]
 
+let android_bottom_destinations ~show_notifications =
+  let base = [
+    Model.JournalsDestination, "Home", "home", "tab-home", "tab-home-selected", Model.ShowJournals;
+    Model.TasksDestination, "Tasks", "tasks", "tab-tasks", "tab-tasks-selected", Model.ShowTasks;
+  ] in
+  if show_notifications then
+    base @ [
+      Model.NotificationsDestination, "Notifications", "notifications", "tab-notifications", "tab-notifications", Model.ShowNotifications;
+    ]
+  else base
+
+let android_bottom_tab_strip ~tab_width ~show_notifications model_source send : t =
+  let current = Signal.sample model_source in
+  let cell = 44 and inset = 2 in
+  let destinations = android_bottom_destinations ~show_notifications in
+  let tab_label current name title =
+    if name = "notifications" then View_collaboration.notification_label current else View_base.tr current title in
+  let navigate destination action =
+    let current : Model.logseq_model = Signal.sample model_source in
+    let home = destination = Model.JournalsDestination in
+    let at_root = current.destination = destination && current.app_navigation_path = [] in
+    if home then
+      ignore (send Model.ScrollHomeToTop)
+    else if not at_root then
+      ignore (send action) in
+  let tab (destination, title, name, image, selected_image, action) =
+    let selected = Signal.map (fun (current : Model.logseq_model) -> current.destination = destination) model_source in
+    let label current = tab_label current name title in
+    let foreground = Signal.map (fun selected -> if selected then "link" else "foreground") selected in
+    let on_press _ = navigate destination action in
+    View_base.with_label_signal (Signal.map label model_source)
+    (if name = "notifications" then
+      button ~text:"" ~label:(label current) ~selected_signal:selected ~variant:`ghost ~size:`sm
+        ~width:tab_width ~height:cell ~padding:0 ~accessibility_identifier:"tab.bottom.notifications" ~on_press [
+          overlay ~width:24 ~height:24 [
+            icon ~name:(`app image) ~width:24 ~height:24 ~point_size:24 ~foreground_signal:foreground [];
+            if_ ~test:(Signal.map (fun current -> Model.notification_count current > 0) model_source)
+              (align `top (box ~width:4 ~height:4 ~margin_top:8 ~corner_radius:2 ~background:"link" []));
+          ]]
+    else icon_button ~icon:(`app image)
+      ~icon_signal:(Signal.map (fun selected -> `app (if selected then selected_image else image)) selected)
+      ~selected_signal:selected ~variant:`ghost ~size:`icon ~width:tab_width ~height:cell
+      ~style_class:"system-toolbar-icon"
+      ~foreground_signal:foreground
+      ~label:(label current) ~accessibility_identifier:("tab.bottom." ^ name)
+      ~on_press
+      []) in
+  custom (fun context parent ->
+    let node = Lui_ui.extension context "bottom-tab-strip" in
+    let selected = Signal.cutoff Int.equal (Signal.map (fun (current : Model.logseq_model) ->
+      List.find_index (fun (destination, _, _, _, _, _) -> current.destination = destination)
+        destinations |> Option.value ~default:(-1)) model_source) in
+    let items_source = Signal.cutoff (fun (a : Model.logseq_model) (b : Model.logseq_model) ->
+      a == b
+      || (a.collaboration == b.collaboration
+          && (a.language == b.language || a.language = b.language)
+          && (a.system_language == b.system_language || a.system_language = b.system_language)
+          && a.notifications_recent_only = b.notifications_recent_only
+          && a.selected_graph_id = b.selected_graph_id)) model_source in
+    let items = Signal.cutoff String.equal (Signal.map (fun current ->
+      `List (List.map (fun (_, title, name, image, selected_image, _) ->
+        `Assoc ["title", `String (tab_label current name title); "name", `String name;
+                "image", `String image; "selectedImage", `String selected_image;
+                "unread", `Bool (name = "notifications" && Model.notification_count current > 0)])
+        destinations) |> Yojson.Safe.to_string) items_source) in
+    Lui_ui.extension_property context node "inset" (IntValue inset);
+    Lui_ui.extension_property context node "cell-width" (IntValue tab_width);
+    Lui_ui.extension_property_signal context node "items" (Signal.map View_base.string_wire_value items);
+    Lui_ui.extension_property_signal context node "selected-index" (Signal.map View_base.int_wire_value selected);
+    Lui_ui.on_event context node (function
+      | ExtensionEvent (_, _, "select", values) ->
+        (match String_map.find_opt "index" values with
+         | Some (IntValue index) when index >= 0 ->
+           Option.iter (fun (destination, _, _, _, _, action) -> navigate destination action)
+             (List.nth_opt destinations index)
+         | _ -> ())
+      | _ -> ());
+    ignore (mount context ~parent:node
+      (row ~width:(List.length destinations * tab_width + 2 * inset)
+         ~padding:inset ~gap:0 ~cross:`center
+         ~accessibility_identifier:"group.bottom.tabs"
+         (List.map tab destinations)));
+    attach context parent node;
+    node)
+
 let capture_and_search_row (context : Lui_ui.ui_context) model_source send : t =
   let android = Lui_ui.host context = KotlinHost in
   if android || uses_ios_native_header context then
@@ -304,148 +399,6 @@ let capture_and_search_row (context : Lui_ui.ui_context) model_source send : t =
              ~accessibility_identifier:"button.search"
              ~on_press:(press send Model.OpenSearch)
              []);
-      ]
-
-let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) model_source send : t
-    =
-  let shell_model = Signal.cutoff non_outliner_model_equal model_source in
-  let primary_tabs = uses_ios_native_header context || Lui_ui.host context = KotlinHost in
-  let comment_chrome =
-    if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
-      current.discussion_composition <> None
-      && (Lui_ui.host context = KotlinHost || current.search_open = search_page)) shell_model)
-      (column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0 ~padding_horizontal:16 [
-        box ~height:6 [];
-        View_collaboration.compose_input shell_model send;
-        box ~height:21 [];
-      ]) in
-  let selection_chrome : t =
-    column ~gap:0 ~padding_horizontal:16
-      [
-        View_outliner.outliner_selection_toolbar shell_model send;
-        box ~height:21 [];
-      ]
-  in
-  if Lui_ui.host context = KotlinHost then
-    stack
-      [
-        comment_chrome;
-        if_
-          ~test:(Signal.map View_base.bottom_chrome_selection_
-                   shell_model)
-          selection_chrome;
-        if_
-          ~test:(Signal.map View_base.bottom_chrome_editor_ shell_model)
-          (column ~gap:0 ~cross:`stretch
-             ~accessibility_identifier:"container.outliner.editor-chrome"
-             [
-               if_
-                 ~test:
-                   (Signal.map View_base.outliner_autocomplete_active_
-                      model_source)
-                 (View_outliner.outliner_autocomplete_bar context model_source
-                    send);
-               View_outliner.outliner_editor_toolbar context model_source send;
-             ]);
-        if_
-          ~test:
-            (Signal.map (View_base.bottom_chrome_expanded_composer_ ~primary_tabs)
-               shell_model)
-          (column ~gap:0 ~padding_horizontal:16
-             [
-               if_ ~test:(reactive View_base.composer_reference_active_ shell_model)
-                 (View_outliner.composer_reference_bar context shell_model send);
-               box ~height:6 [];
-               row ~cross:`center
-                 ~accessibility_identifier:"row.composer.placement"
-                 [ View_composer.composer_view context shell_model send ];
-               box ~height:21 [];
-             ]);
-        if_
-          ~test:
-            (Signal.map (View_base.bottom_chrome_capture_and_search_ ~primary_tabs)
-               shell_model)
-          (column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0 ~padding_horizontal:16
-             [
-               box ~height:8 [];
-               capture_and_search_row context shell_model send;
-               box ~height:21 [];
-             ]);
-      ]
-  else
-    let selection_source = Signal.map (fun current ->
-      match View_base.active_node_projection current with
-      | Some route -> View_base.node_route_model ~active:true current route
-      | None -> current) model_source in
-    let selects = Signal.map (fun current ->
-      current.Model.search_open = search_page && View_base.bottom_chrome_selection_ current)
-      selection_source in
-    let captures =
-      Signal.map (View_base.bottom_chrome_capture_and_search_ ~primary_tabs) model_source in
-    let selection_chrome ?(retain_task_actions = false) () =
-      column ~gap:0 [
-        box ~height:8 [];
-        View_outliner.outliner_selection_toolbar ~retain_task_actions selection_source send;
-        box ~height:21 [];
-      ] in
-    let capture_chrome =
-      column ~container_relative_frame:`horizontal ~cross:`stretch
-        ~gap:0 ~padding_horizontal:16 [
-          box ~height:8 [];
-          capture_and_search_row context model_source send;
-          box ~height:21 [];
-        ] in
-    let navigation_chrome =
-      if primary_tabs && not search_page then
-        if_ ~test:(Signal.map2 ( || ) selects captures)
-          (custom (fun context parent ->
-            let node = Lui_ui.extension context "bottom-chrome-switch" in
-            attach context parent node;
-            Lui_ui.extension_property_signal context node "selection-active"
-              (Signal.map (fun selected -> BoolValue selected) selects);
-            ignore (mount context ~parent:node
-              (box ~inert_signal:selects [capture_chrome]));
-            ignore (mount context ~parent:node
-              (box ~inert_signal:(Signal.map not selects) [selection_chrome ~retain_task_actions:true ()]));
-            node))
-      else
-        stack [
-          if_ ~test:selects (selection_chrome ());
-          if_ ~test:captures capture_chrome;
-        ] in
-    stack
-      [
-        navigation_chrome;
-        comment_chrome;
-        if_
-          ~test:(reactive View_base.bottom_chrome_editor_ model_source)
-          (View_base.with_liquid_glass "container"
-             (column ~gap:0 ~padding_horizontal:8 ~padding_vertical:4
-                [
-                  if_
-                    ~test:(Signal.map View_base.outliner_autocomplete_active_
-                             model_source)
-                    (View_outliner.outliner_autocomplete_bar context
-                       model_source send);
-                  View_outliner.outliner_editor_toolbar context model_source
-                    send;
-                ]));
-        if_
-          ~test:
-            (Signal.map (View_base.bottom_chrome_expanded_composer_ ~primary_tabs)
-               model_source)
-          (column ~container_relative_frame:`horizontal ~cross:`stretch
-             ~gap:0 ~padding_horizontal:16
-             [
-               if_ ~test:(reactive View_base.composer_reference_active_ model_source)
-                 (View_base.with_liquid_glass "container"
-                    (View_outliner.composer_reference_bar context model_source send));
-               box ~height:6 [];
-               row ~cross:`center
-                 ~accessibility_identifier:"row.composer.placement"
-                 [ View_composer.composer_view context model_source send ];
-               box ~height:21 [];
-             ]);
       ]
 
 let root_outliner_view ?scroll_to_top (context : Lui_ui.ui_context) model_source visible_source
@@ -645,7 +598,8 @@ let main_header_model context current =
 let main_header_leading_content (context : Lui_ui.ui_context)
     ~source:model_source send : t =
   let allow_during_editing =
-    Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost in
+    (Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost)
+    || Lui_ui.host context = KotlinHost in
   stack
     [
       if_
@@ -656,6 +610,7 @@ let main_header_leading_content (context : Lui_ui.ui_context)
                && View_base.node_screen_visible_ current)
              model_source)
         (icon_button ~icon:(`app "navigation-back") ~variant:`ghost ~size:`icon
+           ~width:44 ~height:44
            ~foreground:"foreground" ~label:(View_base.tr (Signal.sample model_source) "Back")
            ~accessibility_identifier:"button.navigation.back"
            ~on_press:(fun _ ->
@@ -703,13 +658,6 @@ let main_header_title (context : Lui_ui.ui_context) model_source : t =
          model_source)
     ~style_class:"headline navigation-title" ~accessibility_identifier:"title.main" []
 
-let open_sync_status model_source send () =
-  let current = Signal.sample model_source in
-  ignore (send (if current.Model.authentication_state = "signedIn" then Model.OpenSyncDetails else Model.SignIn))
-
-let sync_status_visible current =
-  not (View_base.local_only_mode_ current || View_base.selected_graph_local_only_ current)
-
 let journal_overflow_menu ~android model_source send =
   box ~width:44 ~height:44 [
     menu ~icon:(`app "more-horiz")
@@ -730,14 +678,6 @@ let journal_overflow_menu ~android model_source send =
              ~on_press:(open_sync_status model_source send) [])
       ]
   ]
-
-let android_header_action action =
-  View_base.with_native_liquid_glass "circle"
-    (column ~width:44 ~height:44 ~corner_radius:22
-       ~main:`center ~cross:`center [action])
-
-let tasks_options_visible current =
-  View_base.tasks_destination_ current && View_base.node_navigation_inactive_ current
 
 let header_sync_visible current =
   View_base.connection_control_visible_ current
@@ -869,9 +809,9 @@ let active_overflow_menu model_source send : t =
      ]
    in
    let menu = if kotlin_host then
-     android_header_action
-       (menu ~icon:(`app "more-horiz") ~foreground:"foreground" ~label:(View_base.tr (Signal.sample model_source) "More")
-          ~accessibility_identifier:"button.overflow-menu" entries)
+     box ~width:44 ~height:44
+       [ menu ~icon:(`app "more-horiz") ~foreground:"foreground" ~label:(View_base.tr (Signal.sample model_source) "More")
+           ~accessibility_identifier:"button.overflow-menu" entries ]
    else
      box ~width:44 ~height:44
        [ menu ~icon:(`app "more-horiz") ~style_class:"capsule" ~label:(View_base.tr (Signal.sample model_source) "More")
@@ -904,12 +844,11 @@ let selection_done model_source send =
 
 let header_trailing_actions context model_source send =
   let android = Lui_ui.host context = KotlinHost in
-  let wrap action = if android then android_header_action action else action in
   let visible current test = View_base.connection_control_visible_ current && test current in
   [
     if_ ~test:(Signal.map (fun current -> View_collaboration.notification_root current
       && View_collaboration.ready current) model_source)
-      (wrap (View_collaboration.notification_menu ~android model_source send));
+      (View_collaboration.notification_menu ~android model_source send);
     if_ ~test:(Signal.map (fun current ->
       uses_ios_native_header context && visible current View_base.graphs_destination_) model_source)
       (icon_button ~icon:(`app "add") ~variant:`ghost ~width:44 ~height:44
@@ -917,10 +856,10 @@ let header_trailing_actions context model_source send =
          ~label:(View_base.tr (Signal.sample model_source) "Add sync graph")
          ~accessibility_identifier:"button.graph-add" ~on_press:(press send Model.OpenCreateGraph) []);
     if_ ~test:(Signal.map (fun current -> visible current View_base.journal_home_visible_) model_source)
-      (wrap (journal_overflow_menu ~android model_source send));
+      (journal_overflow_menu ~android model_source send);
     if_ ~test:(Signal.map (fun current ->
       (android || uses_ios_native_header context) && visible current tasks_options_visible) model_source)
-      (wrap (View_outliner.tasks_menu ~android model_source send));
+      (View_outliner.tasks_menu ~android model_source send);
     if_ ~test:(Signal.map (fun current -> visible current View_base.active_page_actions_visible_) model_source)
       (active_overflow_menu model_source send);
   ]
@@ -933,6 +872,373 @@ let main_header_connection model_source send : t = custom @@ fun context parent 
   else
     mount context ?parent (reactive (fun selecting ->
       if selecting then selection_done model_source send else controls) selecting)
+
+let android_unified_overflow_menu model_source send : t =
+ custom @@ fun context parent ->
+   let own source = Signal.own_signal context.ui_scope source in
+   let page_actions_source =
+     own (Signal.map View_base.active_page_actions_visible_ model_source)
+   in
+   let settings_source =
+     own (Signal.map View_base.connection_settings_visible_ model_source)
+   in
+   let editor_active_source =
+     own (Signal.map View_base.outliner_editor_active_ model_source)
+   in
+   let journal_home_source =
+     own (Signal.map View_base.journal_home_visible_ model_source)
+   in
+   let sync_source =
+     own (Signal.map sync_status_visible model_source)
+   in
+   let tasks_options_source =
+     own (Signal.map tasks_options_visible model_source)
+   in
+   let notifications_options_source =
+     own (Signal.map (fun current ->
+       View_collaboration.notification_root current && View_collaboration.ready current) model_source)
+   in
+   let raw_source = own (Signal.map (fun current ->
+     if not (View_base.active_page_actions_visible_ current) then ""
+     else match View_base.active_node_projection current with
+       | Some route -> route.Model.node_properties_json
+       | None -> current.Model.properties_json) model_source) in
+   let rename_source = own (Signal.map View_property.rename_page raw_source) in
+   let tag_source = own (Signal.map View_property.tag_picker raw_source) in
+   let tag_schema_source = own (Signal.map View_property.has_tag_schema raw_source) in
+   let tag_properties_open = Signal.state context.ui_scheduler false in
+   let tag_properties_owner = ref None in
+   let editing = Signal.state context.ui_scheduler None in
+   let finished = ref None in
+   ignore (Signal.own context.ui_scope (Signal.observe model_source (fun (current : Model.logseq_model) ->
+     let owner = current.selected_graph_id, View_property.owner_uuid (Signal.sample raw_source) in
+     if !tag_properties_owner <> Some owner then Signal.set tag_properties_open false;
+     match Signal.sample (Signal.value editing) with
+     | Some (graph, owner, action, _) ->
+       let active_owner = match Signal.sample tag_source with Some (owner, _) -> Some owner
+         | None -> Option.map fst (Signal.sample rename_source) in
+       if current.selected_graph_id <> graph || active_owner <> Some owner then
+         Signal.set editing None
+       else (match List.find_opt (fun (key, _, _) -> key = "page." ^ action ^ "." ^ owner) current.result_view_feedback with
+         | Some (_, revision, error) when !finished <> Some revision ->
+           finished := Some revision; if error = None then Signal.set editing None
+         | _ -> ())
+     | None -> ())));
+   let editor_attachment icon label identifier action =
+     if_dropdown_menu_item ~test:editor_active_source
+       (dropdown_menu_item ~icon:(`app icon)
+          ~text:(View_base.tr (Signal.sample model_source) label)
+          ~accessibility_identifier:identifier
+          ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) []) in
+   mount context ?parent (View_property.with_add_property_picker model_source raw_source send (fun _ add_property add_picker ->
+   let entries =
+     [
+       editor_attachment "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
+       editor_attachment "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
+       editor_attachment "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
+       dropdown_menu_item ~icon:(`app "add")
+         ~text:(View_base.tr (Signal.sample model_source) "New page")
+         ~accessibility_identifier:"button.overflow.new-page"
+         ~on_press:(press send Model.ExpandComposer) [];
+       if_dropdown_menu_item ~test:journal_home_source
+         (dropdown_menu_item ~icon:(`app "calendar")
+            ~text:(View_base.tr (Signal.sample model_source) "Go to journal")
+            ~accessibility_identifier:"button.journal-calendar"
+            ~on_press:(press send Model.OpenJournalCalendar) []);
+       if_dropdown_menu_item ~test:sync_source
+         (dropdown_menu_item ~icon:(`app "status-dot")
+            ~foreground_signal:(Signal.map View_base.sync_indicator_foreground model_source)
+            ~text_signal:(Signal.map View_base.sync_indicator_label model_source)
+            ~accessibility_identifier_signal:(Signal.map View_base.sync_accessibility_identifier model_source)
+            ~on_press:(open_sync_status model_source send) []);
+     ]
+     @ View_outliner.tasks_menu_items ~visible:tasks_options_source ~android:true model_source send
+     @ [
+       if_dropdown_menu_item ~test:page_actions_source
+         (dropdown_menu_item
+            ~text_signal:
+              (Signal.map (fun current ->
+                 View_base.tr current (View_base.active_page_favorite_label current))
+                 model_source)
+            ~icon_signal:
+              (Signal.map
+                 (fun current ->
+                   `app
+                     (if View_base.active_page_favorite_label current
+                         = "Unfavorite"
+                      then "star-filled"
+                      else "star"))
+                 model_source)
+            ~on_press:(press send Model.ToggleActivePageFavorite)
+            []);
+       if_dropdown_menu_item ~test:(own (Signal.map Option.is_some rename_source))
+         (dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Rename page")
+            ~accessibility_identifier:"button.page.rename"
+            ~on_press:(fun _ ->
+              let current = Signal.sample model_source in
+              match Signal.sample rename_source with
+              | None -> ()
+              | Some (owner, property) ->
+                finished := Option.map (fun (_, revision, _) -> revision)
+                  (List.find_opt (fun (key, _, _) -> key = "page.rename." ^ owner) current.Model.result_view_feedback);
+                Signal.set editing (Some (current.selected_graph_id, owner, "rename", property))) []);
+       if_dropdown_menu_item ~test:(own (Signal.map Option.is_some tag_source))
+         (dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Set tags")
+            ~accessibility_identifier:"button.page.tags"
+            ~on_press:(fun _ -> match Signal.sample tag_source with
+              | None -> ()
+              | Some (owner, property) -> let current = Signal.sample model_source in
+                finished := Option.map (fun (_, revision, _) -> revision)
+                  (List.find_opt (fun (key, _, _) -> key = "page.tags." ^ owner) current.Model.result_view_feedback);
+                Signal.set editing (Some (current.selected_graph_id, owner, "tags", property))) []);
+       add_property;
+       if_dropdown_menu_item ~test:tag_schema_source
+         (dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Tag properties")
+            ~accessibility_identifier:"button.page.tag-properties"
+            ~on_press:(fun _ ->
+              tag_properties_owner := Some ((Signal.sample model_source).Model.selected_graph_id,
+                View_property.owner_uuid (Signal.sample raw_source));
+              Signal.set tag_properties_open true) []);
+       if_dropdown_menu_item ~test:page_actions_source
+         (dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Share") ~icon:(`app "share")
+            ~on_press:(press send Model.ShareActivePage) []);
+       keyed_dropdown_menu_item ~source:(own (Signal.map (fun model ->
+         if View_base.active_page_actions_visible_ model then Option.to_list (Model.active_delete_target model) else []) model_source))
+         ~key:(function Model.BlockToDelete _ -> `Block | _ -> `Page) ~cmp:compare
+         ~mount:(fun source -> match Signal.sample source with
+         | Model.BlockToDelete _ ->
+           dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Delete block") ~variant:`destructive
+             ~accessibility_identifier:"button.block.delete" ~icon:(`app "toolbar-delete")
+             ~on_press:(press send Model.RequestDeleteActiveNode) []
+         | Model.PageToDelete _ | Model.PageDeletionWarning _ ->
+           dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Delete") ~variant:`destructive
+             ~accessibility_identifier:"button.page.delete" ~icon:(`app "toolbar-delete")
+             ~on_press:(press send Model.RequestDeleteActiveNode) []);
+     ]
+     @ View_collaboration.notification_menu_items ~visible:notifications_options_source model_source send
+     @ [
+       if_dropdown_menu_item ~test:settings_source
+         (dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Settings") ~icon:(`app "settings")
+            ~accessibility_identifier:"button.overflow.settings"
+            ~on_press:(press send Model.OpenSettings) []);
+     ]
+   in
+   let menu_button =
+     custom (fun context parent ->
+       let node = Lui_ui.platform_tweak context "tasks-menu-material" in
+       ignore (mount context ~parent:node
+         (box ~width:44 ~height:44
+            [ menu ~icon:(`app "more-horiz") ~foreground:"foreground"
+                ~label:(View_base.tr (Signal.sample model_source) "More")
+                ~accessibility_identifier:"button.overflow-menu" entries ]));
+       attach context parent node;
+       node) in
+   stack [menu_button; add_picker;
+     if_ ~test:(Signal.value tag_properties_open)
+       (View_property.tag_properties model_source raw_source send (fun () -> Signal.set tag_properties_open false));
+     if_ ~test:(own (Signal.map Option.is_some (Signal.value editing)))
+       (reactive (function None -> box [] | Some (graph, owner, action, property) ->
+         let column = if action <> "rename" then property else match property with `Assoc fields ->
+           `Assoc (("title", `String "Rename page") :: List.remove_assoc "title" fields) | value -> value in
+         View_query.property_editor ~owner ~send ~id:("page." ^ action ^ "." ^ owner) ~column
+           ~submit:(fun fields -> ignore (send (Model.SubmitNodeProperty ("page." ^ action ^ "." ^ owner,
+             Yojson.Basic.to_string (`Assoc (("blockUuid", `String owner) ::
+               ("graphId", `String (Option.value ~default:"" graph)) ::
+               (if action = "tags" then ("action", `String "setTags") :: fields else fields)))))))
+           model_source property (fun () -> Signal.set editing None)) (Signal.value editing));
+   ]))
+
+let android_bottom_bar_visible (current : Model.logseq_model) =
+  not current.search_open
+  && View_base.graph_selected_ current
+  && not (View_base.graph_loading_visible_ current)
+  && not (View_base.graph_picker_visible_ current)
+
+let android_persistent_bottom_bar (context : Lui_ui.ui_context) shell_model model_source send : t =
+  let tab_layout = Signal.cutoff (=) (Signal.map (fun (current : Model.logseq_model) ->
+    let show_notifications = sync_status_visible current in
+    let count = if show_notifications then 3 else 2 in
+    let viewport = if current.viewport_width > 0 then current.viewport_width else 390 in
+    let available = viewport - 16 - 44 * 3 - 16 - 4 in
+    let tab_width = max 40 (min 48 (available / count)) in
+    tab_width, show_notifications) shell_model) in
+  let middle_mode = Signal.cutoff (=) (Signal.map (fun (current : Model.logseq_model) ->
+    if View_base.outliner_editor_active_ current then
+      if current.compact_editor_bar then `Compact
+      else if current.viewport_width >= 600 then `Inline_full
+      else `Empty
+    else `Empty) shell_model) in
+  column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0
+    ~background:"surface-container-low"
+    ~accessibility_identifier:"container.bottom.bar"
+    [
+      separator [];
+      row ~grow:1.0 ~gap:4 ~cross:`center ~padding_horizontal:8 ~padding_vertical:4
+        ~accessibility_identifier:"row.bottom.capture"
+        [
+          main_header_leading context shell_model send;
+          reactive (fun (tab_width, show_notifications) ->
+            android_bottom_tab_strip ~tab_width ~show_notifications shell_model send) tab_layout;
+          box ~grow:1.0
+            [
+              reactive (function
+                | `Compact -> View_outliner.android_compact_editor_controls model_source send
+                | `Inline_full -> View_outliner.android_full_editor_controls ~inline:true model_source send
+                | `Empty -> box []) middle_mode;
+            ];
+          icon_button ~icon:(`app "bottom-search") ~variant:`ghost ~size:`icon
+            ~width:44 ~height:44 ~foreground:"foreground"
+            ~label:(View_base.tr (Signal.sample shell_model) "Search")
+            ~accessibility_identifier:"button.search"
+            ~on_press:(press send Model.OpenSearch) [];
+          android_unified_overflow_menu shell_model send;
+        ];
+    ]
+
+let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) model_source send : t
+    =
+  let shell_model = Signal.cutoff non_outliner_model_equal model_source in
+  let primary_tabs = uses_ios_native_header context || Lui_ui.host context = KotlinHost in
+  let comment_chrome =
+    if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
+      current.discussion_composition <> None
+      && (Lui_ui.host context = KotlinHost || current.search_open = search_page)) shell_model)
+      (column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0 ~padding_horizontal:16
+         ?background:(if Lui_ui.host context = KotlinHost then Some "surface-container-low" else None) [
+        box ~height:6 [];
+        View_collaboration.compose_input shell_model send;
+        box ~height:(if Lui_ui.host context = KotlinHost then 8 else 21) [];
+      ]) in
+  if Lui_ui.host context = KotlinHost then
+    let show_above_editor_strip = Signal.cutoff Bool.equal (Signal.map (fun (current : Model.logseq_model) ->
+      View_base.bottom_chrome_editor_ current
+      && ((not current.compact_editor_bar && current.viewport_width < 600)
+          || (current.search_open && current.search_navigation_path <> []))) shell_model) in
+    let compact_source = Signal.cutoff Bool.equal (Signal.map (fun (current : Model.logseq_model) ->
+      current.compact_editor_bar) shell_model) in
+    column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0
+      ~accessibility_identifier:"container.bottom-chrome"
+      [
+        if_
+          ~test:(Signal.map View_base.outliner_autocomplete_active_ model_source)
+          (View_outliner.outliner_autocomplete_bar context model_source send);
+        comment_chrome;
+        if_
+          ~test:(Signal.map (View_base.bottom_chrome_expanded_composer_ ~primary_tabs) shell_model)
+          (column ~gap:0 ~padding_horizontal:16 ~background:"surface-container-low"
+             [
+               if_ ~test:(reactive View_base.composer_reference_active_ shell_model)
+                 (View_outliner.composer_reference_bar context shell_model send);
+               box ~height:6 [];
+               row ~cross:`center
+                 ~accessibility_identifier:"row.composer.placement"
+                 [ View_composer.composer_view context shell_model send ];
+               box ~height:8 [];
+             ]);
+        if_
+          ~test:(Signal.map View_base.bottom_chrome_selection_ shell_model)
+          (column ~gap:0 ~cross:`stretch ~background:"surface-container-low"
+             [
+               separator [];
+               row ~cross:`center ~gap:4 ~padding_horizontal:8 ~padding_vertical:4
+                 [
+                   View_outliner.outliner_selection_toolbar shell_model send;
+                   selection_done shell_model send;
+                 ];
+             ]);
+        if_
+          ~test:show_above_editor_strip
+          (column ~gap:0 ~cross:`stretch
+             ~accessibility_identifier:"container.outliner.editor-chrome"
+             [
+               separator [];
+               reactive (fun compact ->
+                 if compact then
+                   row ~cross:`center ~padding_horizontal:8 ~background:"surface-container-low"
+                     [ View_outliner.android_compact_editor_controls model_source send ]
+                 else
+                   View_outliner.android_full_editor_controls ~inline:false model_source send)
+                 compact_source;
+             ]);
+        if_
+          ~test:(Signal.map android_bottom_bar_visible shell_model)
+          (android_persistent_bottom_bar context shell_model model_source send);
+      ]
+  else
+    let selection_source = Signal.map (fun current ->
+      match View_base.active_node_projection current with
+      | Some route -> View_base.node_route_model ~active:true current route
+      | None -> current) model_source in
+    let selects = Signal.map (fun current ->
+      current.Model.search_open = search_page && View_base.bottom_chrome_selection_ current)
+      selection_source in
+    let captures =
+      Signal.map (View_base.bottom_chrome_capture_and_search_ ~primary_tabs) model_source in
+    let selection_chrome ?(retain_task_actions = false) () =
+      column ~gap:0 [
+        box ~height:8 [];
+        View_outliner.outliner_selection_toolbar ~retain_task_actions selection_source send;
+        box ~height:21 [];
+      ] in
+    let capture_chrome =
+      column ~container_relative_frame:`horizontal ~cross:`stretch
+        ~gap:0 ~padding_horizontal:16 [
+          box ~height:8 [];
+          capture_and_search_row context model_source send;
+          box ~height:21 [];
+        ] in
+    let navigation_chrome =
+      if primary_tabs && not search_page then
+        if_ ~test:(Signal.map2 ( || ) selects captures)
+          (custom (fun context parent ->
+            let node = Lui_ui.extension context "bottom-chrome-switch" in
+            attach context parent node;
+            Lui_ui.extension_property_signal context node "selection-active"
+              (Signal.map (fun selected -> BoolValue selected) selects);
+            ignore (mount context ~parent:node
+              (box ~inert_signal:selects [capture_chrome]));
+            ignore (mount context ~parent:node
+              (box ~inert_signal:(Signal.map not selects) [selection_chrome ~retain_task_actions:true ()]));
+            node))
+      else
+        stack [
+          if_ ~test:selects (selection_chrome ());
+          if_ ~test:captures capture_chrome;
+        ] in
+    stack
+      [
+        navigation_chrome;
+        comment_chrome;
+        if_
+          ~test:(reactive View_base.bottom_chrome_editor_ model_source)
+          (View_base.with_liquid_glass "container"
+             (column ~gap:0 ~padding_horizontal:8 ~padding_vertical:4
+                [
+                  if_
+                    ~test:(Signal.map View_base.outliner_autocomplete_active_
+                             model_source)
+                    (View_outliner.outliner_autocomplete_bar context
+                       model_source send);
+                  View_outliner.outliner_editor_toolbar context model_source
+                    send;
+                ]));
+        if_
+          ~test:
+            (Signal.map (View_base.bottom_chrome_expanded_composer_ ~primary_tabs)
+               model_source)
+          (column ~container_relative_frame:`horizontal ~cross:`stretch
+             ~gap:0 ~padding_horizontal:16
+             [
+               if_ ~test:(reactive View_base.composer_reference_active_ model_source)
+                 (View_base.with_liquid_glass "container"
+                    (View_outliner.composer_reference_bar context model_source send));
+               box ~height:6 [];
+               row ~cross:`center
+                 ~accessibility_identifier:"row.composer.placement"
+                 [ View_composer.composer_view context model_source send ];
+               box ~height:21 [];
+             ]);
+      ]
 
 let native_node_destination ~source:title_source content : t =
  custom @@ fun context parent ->
@@ -1067,38 +1373,16 @@ let native_search_view ?base (_context : Lui_ui.ui_context) model_source send :
            ~source:(reactive View_base.search_node_routes model_source) send));
      node)
 
-let android_main_header context model_source send =
-  let header controls =
-    row ~cross:`center ~gap:8 ~height:64 ~padding_horizontal:16
-      ~accessibility_identifier:"header.main"
-      (android_header_action (main_header_leading context model_source send) :: controls) in
-  let title = dyn (function
-      | `Journals -> column ~grow:1.0 ~cross:`center [View_sidebar.android_graph_switch model_source send]
-      | `Tasks -> box ~grow:1.0 []
-      | `Page -> main_header_title context model_source)
-    (Signal.map (fun current ->
-      if View_base.journals_sidebar_selected_ current && View_base.app_navigation_depth current = 0
-      then `Journals
-      else if tasks_options_visible current then `Tasks
-      else `Page) model_source) in
-  let default_header = header [
-    title;
-    reactive (fun selecting ->
-      if selecting then android_header_action (selection_done model_source send)
-      else
-        row ~cross:`center ~gap:8
-          (if_ ~test:(Signal.map header_sync_visible model_source)
-             (android_header_action (header_sync_action model_source send))
-           :: header_trailing_actions context model_source send))
-      (Signal.map header_selection_active model_source);
-  ] in
-  let flashcard_header =
-    View_flashcards.android_flashcard_header model_source send
-      ~render:(fun menu add ->
-        header [column ~grow:1.0 ~cross:`center [menu]; android_header_action add]) in
-  if_ ~test:(Signal.map (fun (current : Model.logseq_model) -> not current.search_open) model_source)
-    (dyn (fun flashcards -> if flashcards then flashcard_header else default_header)
-       (Signal.map View_base.flashcards_destination_ model_source))
+let android_flashcard_controls model_source send =
+  if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
+    not current.search_open
+    && View_base.flashcards_destination_ current
+    && View_base.node_navigation_inactive_ current) model_source)
+    (View_flashcards.android_flashcard_header model_source send
+       ~render:(fun menu add ->
+         row ~cross:`center ~gap:8 ~height:48 ~padding_horizontal:16
+           ~accessibility_identifier:"header.flashcards"
+           [column ~grow:1.0 ~cross:`center [menu]; add]))
 
 let native_navigation_view (_context : Lui_ui.ui_context) model_source send
     : t =
@@ -1159,7 +1443,7 @@ let native_navigation_view (_context : Lui_ui.ui_context) model_source send
            [
              column ~grow:1.0
                [
-                 android_main_header context shell_model send;
+                 android_flashcard_controls shell_model send;
                  stack ~grow:1.0
                    [ native_search_view context model_source send ];
                ];

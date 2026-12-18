@@ -1842,19 +1842,129 @@ let composer_reference_bar (context : Lui_ui.ui_context) model_source send : t =
       ]];
   ]
 
-let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
-    : t =
-  let model_source = Signal.map (fun (model : Model.logseq_model) ->
+let with_journal_task_editing_row model_source =
+  Signal.map (fun (model : Model.logseq_model) ->
     match View_rows.journal_task_editing_row model with
     | Some row -> {model with outliner_rows = row :: model.outliner_rows}
-    | None -> model) model_source in
-  let editing_task (current : Model.logseq_model) =
-    Option.exists (fun (editing : Model.outliner_editing) ->
-      match editing.editing_is_task with
-      | Some is_task -> is_task
-      | None -> List.exists (fun (row : Model.outline_row) ->
-          row.row_uuid = editing.editing_uuid && metadata_member "isTask" row = `Bool true)
-          current.outliner_rows) current.outliner_editing in
+    | None -> model) model_source
+
+let editing_task_block (current : Model.logseq_model) =
+  Option.exists (fun (editing : Model.outliner_editing) ->
+    match editing.editing_is_task with
+    | Some is_task -> is_task
+    | None -> List.exists (fun (row : Model.outline_row) ->
+        row.row_uuid = editing.editing_uuid && metadata_member "isTask" row = `Bool true)
+        current.outliner_rows) current.outliner_editing
+
+let editing_code_block (current : Model.logseq_model) =
+  Option.fold ~none:false ~some:(fun editing ->
+    List.exists (fun (row : Model.outline_row) -> row.row_uuid = editing.Model.editing_uuid
+      && row.row_display_type = Some "code") current.outliner_rows) current.outliner_editing
+
+let editing_non_code_block (current : Model.logseq_model) =
+  Option.fold ~none:false ~some:(fun editing ->
+    not (List.exists (fun (row : Model.outline_row) -> row.row_uuid = editing.Model.editing_uuid
+      && row.row_display_type = Some "code") current.outliner_rows)) current.outliner_editing
+
+let android_task_date_button ~size model_source send field name image =
+  let open_date () =
+    let current : Model.logseq_model = Signal.sample model_source in
+    if editing_task_block current then
+      Option.iter (fun editing ->
+        ignore (send (Model.OpenBlockTaskDate (editing.Model.editing_uuid, field)))) current.outliner_editing in
+  icon_button ~icon:(`app image) ~variant:`ghost ~size:`icon ~width:size ~height:size
+    ~label:(View_base.tr (Signal.sample model_source) name)
+    ~accessibility_identifier:("button.outliner.editor." ^ field)
+    ~on_press:open_date []
+
+let android_compact_editor_controls model_source send : t =
+  let model_source = with_journal_task_editing_row model_source in
+  let show_task_dates = Signal.map editing_task_block model_source in
+  row ~gap:2 ~cross:`center
+    ~accessibility_identifier:"toolbar.outliner.editor.compact"
+    [
+      if_ ~test:show_task_dates
+        (android_task_date_button ~size:44 model_source send "scheduled" "Scheduled" "calendar");
+      if_ ~test:show_task_dates
+        (android_task_date_button ~size:44 model_source send "deadline" "Deadline" "deadline");
+    ]
+
+let android_full_editor_controls ?(inline = false) model_source send : t =
+  let model_source = with_journal_task_editing_row model_source in
+  let show_task_dates = Signal.map editing_task_block model_source in
+  let btn_size = if inline then 44 else 48 in
+  let task_status (current : Model.logseq_model) =
+    match current.outliner_editing with
+    | Some editing ->
+      (match Model.row_index current.outliner_rows editing.editing_uuid with
+       | Some index -> (List.nth current.outliner_rows index).row_status
+       | None -> None)
+    | None -> None
+  in
+  let task_icon current =
+    match task_status current with
+    | Some status -> View_base.icon_of_wire_name (View_base.task_status_icon_name status)
+    | None -> `app "toolbar-task"
+  in
+  let task_foreground current =
+    match task_status current with
+    | Some status -> View_base.task_status_foreground status
+    | None -> "foreground"
+  in
+  let editor_btn icon_name label identifier action =
+    icon_button ~icon:(`app icon_name) ~variant:`ghost ~size:`icon ~width:btn_size ~height:btn_size
+      ~label:(View_base.tr (Signal.sample model_source) label)
+      ~accessibility_identifier:identifier
+      ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) [] in
+  let new_block =
+    if_ ~test:(Signal.map editing_code_block model_source)
+      (editor_btn "add" "Create new block" "button.outliner.editor.newBlock" "newBlock") in
+  let line_break =
+    if_ ~test:(reactive editing_non_code_block model_source)
+      (editor_btn "toolbar-line-break" "Line break" "button.outliner.editor.lineBreak" "lineBreak") in
+  let controls =
+    [
+      View_base.with_label_signal
+        (Signal.map View_base.outliner_editor_task_label model_source)
+        (icon_button ~label:(View_base.tr (Signal.sample model_source) "Task status")
+           ~icon:(reactive task_icon model_source)
+           ~foreground:(reactive task_foreground model_source)
+           ~variant:`ghost ~size:`icon ~width:btn_size ~height:btn_size
+           ~accessibility_identifier:"button.outliner.editor.task"
+           ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction "task"))) []);
+      if_ ~test:show_task_dates
+        (android_task_date_button ~size:btn_size model_source send "scheduled" "Scheduled" "calendar");
+      if_ ~test:show_task_dates
+        (android_task_date_button ~size:btn_size model_source send "deadline" "Deadline" "deadline");
+      editor_btn "toolbar-tag" "Tag" "button.outliner.editor.tag" "tag";
+      editor_btn "toolbar-page-reference" "Page reference" "button.outliner.editor.pageReference" "pageReference";
+      editor_btn "toolbar-outdent" "Outdent" "button.outliner.editor.outdent" "outdent";
+      editor_btn "toolbar-indent" "Indent" "button.outliner.editor.indent" "indent";
+      editor_btn "toolbar-move-up" "Move up" "button.outliner.editor.moveUp" "moveUp";
+      editor_btn "toolbar-move-down" "Move down" "button.outliner.editor.moveDown" "moveDown";
+      new_block;
+      line_break;
+    ] in
+  let hide_keyboard =
+    editor_btn "toolbar-hide-keyboard" "Hide keyboard" "button.outliner.editor.hideKeyboard" "hideKeyboard" in
+  if inline then
+    row ~grow:1.0 ~gap:0 ~cross:`center
+      ~accessibility_identifier:"toolbar.outliner.editor"
+      [ scroll ~orientation:`horizontal ~height:btn_size ~grow:1.0
+          [ row ~gap:2 ~cross:`center controls ];
+        hide_keyboard ]
+  else
+    box ~accessibility_identifier:"surface.outliner.editor-toolbar"
+      [ row ~gap:0 ~cross:`center ~background:"surface-container-low"
+          ~accessibility_identifier:"toolbar.outliner.editor"
+          [ scroll ~orientation:`horizontal ~height:btn_size ~grow:1.0
+              [ row ~gap:4 ~cross:`center controls ];
+            hide_keyboard ] ]
+
+let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
+    : t =
+  let model_source = with_journal_task_editing_row model_source in
+  let editing_task = editing_task_block in
   let show_task_dates = Signal.map editing_task model_source in
   let open_date field () =
     let current : Model.logseq_model = Signal.sample model_source in
@@ -1862,35 +1972,11 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
       Option.iter (fun editing ->
         ignore (send (Model.OpenBlockTaskDate (editing.Model.editing_uuid, field)))) current.outliner_editing in
   let date_label name = View_base.tr (Signal.sample model_source) name in
-  let android_date field name image =
-    icon_button ~icon:(`app image) ~variant:`ghost ~size:`icon ~width:48 ~height:48
-      ~label:(date_label name) ~accessibility_identifier:("button.outliner.editor." ^ field)
-      ~on_press:(open_date field) [] in
   let ios_date field name image =
     Lui_elements.toolbar_icon_button ~icon:(`app image) ~variant:`ghost ~width:38 ~height:42
       ~label:(date_label name) ~accessibility_identifier:("button.outliner.editor." ^ field)
       ~on_press:(open_date field) [] in
-  let new_block =
-    if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
-      Option.fold ~none:false ~some:(fun editing ->
-        List.exists (fun (row : Model.outline_row) -> row.row_uuid = editing.Model.editing_uuid
-          && row.row_display_type = Some "code") current.outliner_rows) current.outliner_editing) model_source)
-      (icon_button ~icon:(`app "add") ~variant:`ghost
-        ?size:(if Lui_ui.host context = KotlinHost then Some `icon else None)
-        ~width:(if Lui_ui.host context = KotlinHost then 48 else 38)
-        ~height:(if Lui_ui.host context = KotlinHost then 48 else 42)
-        ~label:(View_base.tr (Signal.sample model_source) "Create new block")
-        ~accessibility_identifier:"button.outliner.editor.newBlock"
-        ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction "newBlock"))) []) in
-  let editing_non_code_block (current : Model.logseq_model) =
-    Option.fold ~none:false ~some:(fun editing ->
-      not (List.exists (fun (row : Model.outline_row) -> row.row_uuid = editing.Model.editing_uuid
-        && row.row_display_type = Some "code") current.outliner_rows)) current.outliner_editing in
   let line_break_label = View_base.tr (Signal.sample model_source) "Line break" in
-  let line_break =
-    if_ ~test:(reactive editing_non_code_block model_source)
-      (toolbar_button model_source (`app "toolbar-line-break") line_break_label
-         "button.outliner.editor.lineBreak" "lineBreak" send) in
   let toolbar_line_break =
     if_toolbar ~test:(reactive editing_non_code_block model_source)
       (Lui_elements.toolbar_icon_button ~icon:(`app "toolbar-line-break") ~variant:`ghost
@@ -1898,88 +1984,13 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
          ~accessibility_identifier:"button.outliner.editor.lineBreak"
          ~on_press:(fun () -> ignore (send (Model.PerformOutlinerToolbarAction "lineBreak"))) []) in
   let toolbar_new_block =
-    if_toolbar ~test:(reactive (fun (current : Model.logseq_model) ->
-      Option.fold ~none:false ~some:(fun editing ->
-        List.exists (fun (row : Model.outline_row) -> row.row_uuid = editing.Model.editing_uuid
-          && row.row_display_type = Some "code") current.outliner_rows) current.outliner_editing) model_source)
+    if_toolbar ~test:(reactive editing_code_block model_source)
       (Lui_elements.toolbar_icon_button ~icon:(`app "add") ~variant:`ghost ~width:38 ~height:42
         ~label:(View_base.tr (Signal.sample model_source) "Create new block")
         ~accessibility_identifier:"button.outliner.editor.newBlock"
         ~on_press:(fun () -> ignore (send (Model.PerformOutlinerToolbarAction "newBlock"))) []) in
   if Lui_ui.host context = KotlinHost then
-    let task_status (current : Model.logseq_model) =
-      match current.outliner_editing with
-      | Some editing ->
-        (match Model.row_index current.outliner_rows editing.editing_uuid with
-         | Some index -> (List.nth current.outliner_rows index).row_status
-         | None -> None)
-      | None -> None
-    in
-    let task_icon current =
-      match task_status current with
-      | Some status ->
-        View_base.icon_of_wire_name (View_base.task_status_icon_name status)
-      | None -> `app "toolbar-task"
-    in
-    let task_foreground current =
-      match task_status current with
-      | Some status -> View_base.task_status_foreground status
-      | None -> "foreground"
-    in
-    let more_item icon label identifier action =
-      dropdown_menu_item ~icon:(`app icon)
-        ~text:(View_base.tr (Signal.sample model_source) label)
-        ~accessibility_identifier:identifier
-        ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) [] in
-    box
-      ~accessibility_identifier:"surface.outliner.editor-toolbar"
-      [
-        row ~gap:0 ~cross:`center ~background:"surface-container-low"
-          ~accessibility_identifier:"toolbar.outliner.editor"
-          [ scroll ~orientation:`horizontal ~height:48 ~grow:1.0
-              [ row ~gap:4 ~cross:`center
-          [
-            View_base.with_label_signal
-              (Signal.map View_base.outliner_editor_task_label model_source)
-              (icon_button ~label:(View_base.tr (Signal.sample model_source) "Task status") ~icon:(reactive task_icon model_source)
-                 ~foreground:(reactive task_foreground model_source)
-                 ~variant:`ghost
-                 ~size:`icon ~width:48 ~height:48
-                 ~accessibility_identifier:"button.outliner.editor.task"
-                 ~on_press:(fun _ ->
-                   ignore
-                     (send
-                        (Model.PerformOutlinerToolbarAction "task")))
-                 []);
-            if_ ~test:show_task_dates (android_date "scheduled" "Scheduled" "calendar");
-            if_ ~test:show_task_dates (android_date "deadline" "Deadline" "deadline");
-            toolbar_button model_source (`app "toolbar-tag") "Tag"
-              "button.outliner.editor.tag" "tag" send;
-            toolbar_button model_source (`app "toolbar-page-reference") "Page reference"
-              "button.outliner.editor.pageReference" "pageReference" send;
-            toolbar_button model_source (`app "toolbar-outdent") "Outdent"
-              "button.outliner.editor.outdent" "outdent" send;
-            toolbar_button model_source (`app "toolbar-indent") "Indent"
-              "button.outliner.editor.indent" "indent" send;
-            toolbar_button model_source (`app "toolbar-move-up") "Move up"
-              "button.outliner.editor.moveUp" "moveUp" send;
-            toolbar_button model_source (`app "toolbar-move-down") "Move down"
-              "button.outliner.editor.moveDown" "moveDown" send;
-            new_block;
-            line_break;
-              ] ];
-            menu_trigger ~icon:(`app "more-horiz")
-              ~label:(View_base.tr (Signal.sample model_source) "More editor tools")
-              ~accessibility_identifier:"button.outliner.editor.more"
-              (dropdown_menu [
-                more_item "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
-                more_item "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
-                more_item "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
-              ]);
-            toolbar_button model_source (`app "toolbar-hide-keyboard") "Hide keyboard"
-              "button.outliner.editor.hideKeyboard" "hideKeyboard" send;
-          ];
-      ]
+    android_full_editor_controls ~inline:false model_source send
   else
     reactive ~equal:(fun before after -> View_base.outliner_editor_task_label before =
       View_base.outliner_editor_task_label after) (fun current ->
@@ -2490,7 +2501,7 @@ let update_tasks_view model_source send change =
   let current : Model.logseq_model = Signal.sample model_source in
   ignore (send (Model.SetTasksView (change current.tasks_view)))
 
-let tasks_menu ~android model_source send =
+let tasks_menu_items ?visible ~android model_source send =
   let current = Signal.sample model_source in
   let tr = View_base.tr current in
   let option read = Signal.map (fun (current : Model.logseq_model) -> read current.tasks_view) model_source in
@@ -2509,56 +2520,68 @@ let tasks_menu ~android model_source send =
         [dropdown_menu_view (dropdown_menu entries)]
     else dropdown_menu_submenu ~text:(tr label) ~icon ?disabled_signal entries in
   let today = option (fun options -> options.Model.tab = Model.TasksToday) in
+  let today_visible = match visible with
+    | Some test -> Signal.map2 ( && ) test today
+    | None -> today in
+  let gate entry = match visible with
+    | Some test -> if_dropdown_menu_item ~test entry
+    | None -> entry in
   let lookback_choice (id, label, value) =
     choice id label (fun options -> options.Model.lookback)
       (fun options lookback -> {options with Model.lookback}) value in
+  [
+    gate (dropdown_menu_item ~icon:(if android then `app "toolbar-task" else `check_circle) ~text:(tr "Select")
+      ~accessibility_identifier:"tasks.menu.select"
+      ~on_press:(fun _ -> ignore (send Model.SelectTasks)) []);
+    gate (submenu "group-by" "Group by" (`app "view-group")
+      (List.map (fun (id, label, value) ->
+        choice id label (fun options -> options.Model.group_by_page)
+          (fun options group_by_page -> { options with Model.group_by_page }) value)
+        ["ungrouped", "None", false; "group-page", "Page", true]));
+    gate (submenu ~disabled_signal:(option (fun options -> not options.Model.group_by_page))
+      "sort-pages" "Sort pages" (if android then `app "document" else `file_text)
+      (List.map (fun (id, label, value) ->
+        choice id label (fun options -> options.Model.sort_pages)
+          (fun options sort_pages -> { options with Model.sort_pages }) value)
+        ["page-name", "Name", Model.PageName; "page-updated", "Updated date", Model.PageUpdated;
+         "page-created", "Created date", Model.PageCreated]));
+    gate (submenu "sort-tasks" "Sort tasks" (`app "view-sort")
+      (List.map (fun (id, label, value) ->
+        choice id label (fun options -> options.Model.sort_tasks)
+          (fun options sort_tasks -> { options with Model.sort_tasks }) value)
+        ["scheduled", "Scheduled date", Model.ScheduledDate; "deadline", "Deadline", Model.DeadlineDate;
+         "page-order", "Page order", Model.PageOrder; "status", "Status", Model.Status]));
+    gate (submenu "display" "Display" (`app "view-display")
+      (List.map (fun (id, label, value) ->
+        choice id label (fun options -> options.Model.compact)
+          (fun options compact -> { options with Model.compact }) value)
+        ["compact", "Compact", true; "expanded", "Expanded", false]));
+    if_dropdown_menu_item ~test:today_visible
+      (dropdown_menu_separator []);
+    if_dropdown_menu_item ~test:today_visible
+      (submenu "range" "Time range" (`app "calendar")
+        (List.map lookback_choice Journal_task_dates.[
+          "range.week", "One week", OneWeek;
+          "range.month", "One month", OneMonth;
+          "range.three-months", "Three months", ThreeMonths;
+          "range.year", "One year", OneYear;
+        ]));
+    if_dropdown_menu_item ~test:today_visible
+      (toggle "completed" "Show completed tasks" (fun options -> options.Model.show_completed)
+         (fun options show_completed -> { options with Model.show_completed }));
+    if_dropdown_menu_item ~test:today_visible
+      (toggle "past" "Show past-dated tasks" (fun options -> options.Model.show_past)
+         (fun options show_past -> { options with Model.show_past }));
+  ]
+
+let tasks_menu ~android model_source send =
+  let current = Signal.sample model_source in
+  let tr = View_base.tr current in
   let control = box ~width:44 ~height:44 [
     menu ~icon:(`app "more-horiz") ?style_class:(if android then None else Some "capsule")
       ?foreground:(if android then Some "foreground" else None)
-      ~label:(tr "Task options") ~accessibility_identifier:"button.tasks.more" [
-        dropdown_menu_item ~icon:(if android then `app "toolbar-task" else `check_circle) ~text:(tr "Select")
-          ~accessibility_identifier:"tasks.menu.select"
-          ~on_press:(fun _ -> ignore (send Model.SelectTasks)) [];
-        submenu "group-by" "Group by" (`app "view-group")
-          (List.map (fun (id, label, value) ->
-            choice id label (fun options -> options.Model.group_by_page)
-              (fun options group_by_page -> { options with Model.group_by_page }) value)
-            ["ungrouped", "None", false; "group-page", "Page", true]);
-        submenu ~disabled_signal:(option (fun options -> not options.Model.group_by_page))
-          "sort-pages" "Sort pages" (if android then `app "document" else `file_text)
-          (List.map (fun (id, label, value) ->
-            choice id label (fun options -> options.Model.sort_pages)
-              (fun options sort_pages -> { options with Model.sort_pages }) value)
-            ["page-name", "Name", Model.PageName; "page-updated", "Updated date", Model.PageUpdated;
-             "page-created", "Created date", Model.PageCreated]);
-        submenu "sort-tasks" "Sort tasks" (`app "view-sort")
-          (List.map (fun (id, label, value) ->
-            choice id label (fun options -> options.Model.sort_tasks)
-              (fun options sort_tasks -> { options with Model.sort_tasks }) value)
-            ["scheduled", "Scheduled date", Model.ScheduledDate; "deadline", "Deadline", Model.DeadlineDate;
-             "page-order", "Page order", Model.PageOrder; "status", "Status", Model.Status]);
-        submenu "display" "Display" (`app "view-display")
-          (List.map (fun (id, label, value) ->
-            choice id label (fun options -> options.Model.compact)
-              (fun options compact -> { options with Model.compact }) value)
-            ["compact", "Compact", true; "expanded", "Expanded", false]);
-        if_dropdown_menu_item ~test:today
-          (dropdown_menu_separator []);
-        if_dropdown_menu_item ~test:today
-          (submenu "range" "Time range" (`app "calendar")
-            (List.map lookback_choice Journal_task_dates.[
-              "range.week", "One week", OneWeek;
-              "range.month", "One month", OneMonth;
-              "range.three-months", "Three months", ThreeMonths;
-              "range.year", "One year", OneYear;
-            ]));
-        if_dropdown_menu_item ~test:today
-          (toggle "completed" "Show completed tasks" (fun options -> options.Model.show_completed)
-             (fun options show_completed -> { options with Model.show_completed }));
-        if_dropdown_menu_item ~test:today
-          (toggle "past" "Show past-dated tasks" (fun options -> options.Model.show_past)
-             (fun options show_past -> { options with Model.show_past }));
-      ]
+      ~label:(tr "Task options") ~accessibility_identifier:"button.tasks.more"
+      (tasks_menu_items ~android model_source send)
   ] in
   if not android then control
   else custom (fun context parent ->

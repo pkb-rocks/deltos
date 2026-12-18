@@ -102,6 +102,13 @@ val outliner_editor_toolbar :
   Lui_ui.ui_context ->
   Model.logseq_model Signal.signal ->
   (Model.logseq_action -> 'a) -> Lui_elements.t
+val android_compact_editor_controls :
+  Model.logseq_model Signal.signal ->
+  (Model.logseq_action -> 'a) -> Lui_elements.t
+val android_full_editor_controls :
+  ?inline:bool ->
+  Model.logseq_model Signal.signal ->
+  (Model.logseq_action -> 'a) -> Lui_elements.t
 val node_related_row :
   ?reference:bool ->
   ?trailing_inset:int ->
@@ -116,6 +123,12 @@ val node_screen :
   Lui_ui.ui_context ->
   Model.logseq_model Signal.signal ->
   (Model.logseq_action -> bool) -> Lui_elements.t
+val tasks_menu_items :
+  ?visible:bool Signal.signal ->
+  android:bool ->
+  Model.logseq_model Signal.signal ->
+  (Model.logseq_action -> bool) ->
+  Lui_elements.dropdown_menu_item_el list
 val tasks_menu : android:bool -> Model.logseq_model Signal.signal -> (Model.logseq_action -> bool) -> Lui_elements.t
 val tasks_screen :
   Lui_ui.ui_context ->

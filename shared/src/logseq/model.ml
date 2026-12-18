@@ -591,6 +591,7 @@ type logseq_model =
   ; recent_reactions : (string * string list) list
   ; pdf_workspace : string option
   ; asset_preview : asset_preview option
+  ; compact_editor_bar : bool
   }
 
 type logseq_action =
@@ -611,6 +612,7 @@ type logseq_action =
   | BeginSync
   | SyncSucceeded
   | SyncFailed of string
+  | SetCompactEditorBar of bool
   | OpenSearch
   | ChangeSearchQuery of string
   | LoadMoreSearchResults
@@ -1039,6 +1041,7 @@ let initial () =
     app_navigation_previews = [];
     app_navigation_path = [];
     search_navigation_path = [];
+    compact_editor_bar = false;
   }
 
 let request_route path route =
@@ -2538,7 +2541,8 @@ let rec update (current : logseq_model) action =
   | BeginSync -> { current with sync_state = SyncingState }
   | SyncSucceeded -> { current with sync_state = SyncedState }
   | SyncFailed reason -> { current with sync_state = FailedState reason }
-  | OpenSearch -> { current with search_open = true }
+  | SetCompactEditorBar compact_editor_bar -> { current with compact_editor_bar }
+  | OpenSearch -> { (cancel_outliner_editing current) with search_open = true }
   | ReadDocument ids ->
     enqueue_effect {current with document_find = Some (current.next_effect_id, "")}
       (DocumentTitlesEffect (current.next_effect_id, ids))
@@ -2926,6 +2930,7 @@ let rec update (current : logseq_model) action =
   | RemoveComposerTag uuid ->
     {current with composer_tags = List.filter (fun (tag : sidebar_page) -> tag.uuid <> uuid) current.composer_tags}
   | ExpandComposer ->
+    let current = cancel_outliner_editing current in
     let opened = { current with composer_expanded = true; composer_autofocus = true } in
     if current.destination = TasksDestination && current.selected_task_status = None then
       { opened with selected_task_status = default_task_status current.task_statuses; composer_task_defaulted = true }

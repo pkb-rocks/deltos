@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.logseq.logseq.EditorCursorShape
+import com.logseq.logseq.HardwareKeyboardBarMode
 import com.logseq.logseq.R
 import java.util.Locale
 
@@ -84,6 +85,11 @@ internal data class EditorAppearanceStrings(
     val cursorSteadyState: String,
     val cursorBlinkingState: String,
     val cursorHint: String,
+    val toolbarSection: String,
+    val toolbarAuto: String,
+    val toolbarCompact: String,
+    val toolbarFull: String,
+    val toolbarHint: String,
     val done: String,
 ) {
     fun formatPercent(percent: Int): String = String.format(Locale.ROOT, sizePercentPattern, percent)
@@ -93,6 +99,12 @@ internal data class EditorAppearanceStrings(
         EditorCursorShape.BoldLine -> cursorBold
         EditorCursorShape.Underline -> cursorUnderline
         EditorCursorShape.Block -> cursorBlock
+    }
+
+    fun hardwareKeyboardBarLabel(mode: HardwareKeyboardBarMode): String = when (mode) {
+        HardwareKeyboardBarMode.Auto -> toolbarAuto
+        HardwareKeyboardBarMode.AlwaysCompact -> toolbarCompact
+        HardwareKeyboardBarMode.AlwaysFull -> toolbarFull
     }
 }
 
@@ -162,10 +174,15 @@ private fun loadEditorAppearanceStrings(
     cursorSteadyState = resources.getString(R.string.editor_cursor_steady_state),
     cursorBlinkingState = resources.getString(R.string.editor_cursor_blinking_state),
     cursorHint = resources.getString(R.string.editor_cursor_hint),
+    toolbarSection = resources.getString(R.string.editor_toolbar_section),
+    toolbarAuto = resources.getString(R.string.editor_toolbar_auto),
+    toolbarCompact = resources.getString(R.string.editor_toolbar_compact),
+    toolbarFull = resources.getString(R.string.editor_toolbar_full),
+    toolbarHint = resources.getString(R.string.editor_toolbar_hint),
     done = resources.getString(R.string.editor_done),
 )
 
-private val germanEditorAppearanceStrings = EditorAppearanceStrings(
+internal val germanEditorAppearanceStrings = EditorAppearanceStrings(
     title = "Schrift und Cursor",
     previewLabel = "Vorschau",
     previewSample = "Notizen klar lesen",
@@ -197,6 +214,11 @@ private val germanEditorAppearanceStrings = EditorAppearanceStrings(
     cursorSteadyState = "Ruhig",
     cursorBlinkingState = "Blinkend",
     cursorHint = "Für E-Paper wird ein ruhiger Cursor empfohlen. Alle Formen fügen Text ein.",
+    toolbarSection = "Werkzeugleiste",
+    toolbarAuto = "Automatisch",
+    toolbarCompact = "Immer kompakt",
+    toolbarFull = "Immer vollständig",
+    toolbarHint = "Automatisch blendet Touch-Bearbeitungsschaltflächen aus, sobald eine physische Tastatur verbunden ist.",
     done = "Fertig",
 )
 

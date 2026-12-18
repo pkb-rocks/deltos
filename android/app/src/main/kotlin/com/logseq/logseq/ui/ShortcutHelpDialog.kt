@@ -346,6 +346,7 @@ private val englishShortcutGroups = listOf(
         title = "Search & app",
         items = listOf(
             ShortcutHelpItem(listOf("Ctrl/⌘ K"), "Global search", "search graph jump pages ctrl meta cmd"),
+            ShortcutHelpItem(listOf("Ctrl/⌘ N"), "New page", "new page capture create note ctrl meta cmd"),
             ShortcutHelpItem(listOf("Ctrl/⌘ F"), "Find in document", "search find in page ctrl meta cmd"),
             ShortcutHelpItem(listOf("Enter", "Shift Enter"), "Next / previous match in find", "search next previous f3"),
             ShortcutHelpItem(listOf("Ctrl/⌘ ,"), "Open settings", "preferences appearance text scale ctrl meta"),
@@ -398,6 +399,7 @@ private val germanShortcutGroups = listOf(
         title = "Suche & App",
         items = listOf(
             ShortcutHelpItem(listOf("Strg/⌘ K"), "Globale Suche", "search suche graph seiten ctrl meta cmd"),
+            ShortcutHelpItem(listOf("Strg/⌘ N"), "Neue Seite", "neue seite new page notiz erstellen capture ctrl meta cmd"),
             ShortcutHelpItem(listOf("Strg/⌘ F"), "Im Dokument suchen", "suche find search ctrl meta cmd"),
             ShortcutHelpItem(listOf("Eingabe", "Umschalt Eingabe"), "Nächster / vorheriger Treffer", "enter shift f3 suche"),
             ShortcutHelpItem(listOf("Strg/⌘ ,"), "Einstellungen öffnen", "settings darstellung schrift ctrl meta"),
@@ -450,6 +452,7 @@ private val zhCnShortcutGroups = listOf(
         title = "搜索与应用",
         items = listOf(
             ShortcutHelpItem(listOf("Ctrl/⌘ K"), "全局搜索", "global search 搜索 页面 ctrl meta cmd"),
+            ShortcutHelpItem(listOf("Ctrl/⌘ N"), "新建页面", "new page capture 新建 页面 ctrl meta cmd"),
             ShortcutHelpItem(listOf("Ctrl/⌘ F"), "在文档中查找", "find search 查找 ctrl meta cmd"),
             ShortcutHelpItem(listOf("Enter", "Shift Enter"), "查找下一个 / 上一个匹配项", "next previous f3"),
             ShortcutHelpItem(listOf("Ctrl/⌘ ,"), "打开设置", "settings preferences ctrl meta"),

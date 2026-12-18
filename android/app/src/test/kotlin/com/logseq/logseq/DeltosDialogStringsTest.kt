@@ -1,12 +1,21 @@
 package com.logseq.logseq
 
 import com.logseq.logseq.ui.DeltosUiLanguage
+import com.logseq.logseq.ui.germanEditorAppearanceStrings
 import com.logseq.logseq.ui.localizeGraphFilesStatus
 import com.logseq.logseq.ui.resolveDeltosUiLanguage
 import org.junit.Assert.*
 import org.junit.Test
 
 class DeltosDialogStringsTest {
+    @Test fun germanEditorAppearanceStringsCoverHardwareKeyboardToolbarModes() {
+        assertEquals("Werkzeugleiste", germanEditorAppearanceStrings.toolbarSection)
+        assertEquals("Automatisch", germanEditorAppearanceStrings.hardwareKeyboardBarLabel(HardwareKeyboardBarMode.Auto))
+        assertEquals("Immer kompakt", germanEditorAppearanceStrings.hardwareKeyboardBarLabel(HardwareKeyboardBarMode.AlwaysCompact))
+        assertEquals("Immer vollständig", germanEditorAppearanceStrings.hardwareKeyboardBarLabel(HardwareKeyboardBarMode.AlwaysFull))
+        assertTrue(germanEditorAppearanceStrings.toolbarHint.isNotBlank())
+    }
+
     @Test fun explicitAppLanguageOverridesSystemAndTraditionalChineseDoesNotBecomeSimplified() {
         assertEquals(DeltosUiLanguage.De, resolveDeltosUiLanguage("de-AT", "en-US"))
         assertEquals(DeltosUiLanguage.ZhCn, resolveDeltosUiLanguage("zh_Hans_CN", "de-DE"))
