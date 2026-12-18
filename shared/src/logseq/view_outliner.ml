@@ -1856,6 +1856,22 @@ let editing_task_block (current : Model.logseq_model) =
         row.row_uuid = editing.editing_uuid && metadata_member "isTask" row = `Bool true)
         current.outliner_rows) current.outliner_editing
 
+let editing_task_block_active (current : Model.logseq_model) =
+  View_base.outliner_editor_active_ current
+  &&
+  match current.outliner_editing with
+  | None -> false
+  | Some editing ->
+    match editing.editing_is_task with
+    | Some is_task -> is_task
+    | None ->
+      let current =
+        match View_rows.journal_task_editing_row current with
+        | Some row -> { current with outliner_rows = row :: current.outliner_rows }
+        | None -> current
+      in
+      editing_task_block current
+
 let editing_code_block (current : Model.logseq_model) =
   Option.fold ~none:false ~some:(fun editing ->
     List.exists (fun (row : Model.outline_row) -> row.row_uuid = editing.Model.editing_uuid

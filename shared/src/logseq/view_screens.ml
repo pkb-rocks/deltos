@@ -698,6 +698,20 @@ let main_header_primary_action context model_source send : t =
   if uses_ios_native_header context then box []
   else if_ ~test:(Signal.map header_sync_visible model_source) (header_sync_action model_source send)
 
+let android_editor_attachment_menu_items ~visible model_source send =
+  let item icon label identifier action =
+    if_dropdown_menu_item ~test:visible
+      (dropdown_menu_item ~icon:(`app icon)
+         ~text:(View_base.tr (Signal.sample model_source) label)
+         ~accessibility_identifier:identifier
+         ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) [])
+  in
+  [
+    item "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
+    item "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
+    item "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
+  ]
+
 let active_overflow_menu model_source send : t =
  custom @@ fun context parent ->
    let page_actions_source =
@@ -731,11 +745,20 @@ let active_overflow_menu model_source send : t =
          | _ -> ())
      | None -> ())));
    let kotlin_host = Lui_ui.host context = KotlinHost in
+   let editor_active_source =
+     Signal.own_signal context.ui_scope
+       (Signal.cutoff Bool.equal
+          (Signal.map View_base.outliner_editor_active_ model_source))
+   in
    (* iOS menu items carry no icons; the Kotlin popup did. *)
    let item_icon name = if kotlin_host then Some (`app name) else None in
    mount context ?parent (View_property.with_add_property_picker model_source raw_source send (fun _ add_property add_picker ->
    let entries =
-     [ if_dropdown_menu_item ~test:page_actions_source
+     (if kotlin_host then
+        android_editor_attachment_menu_items ~visible:editor_active_source
+          model_source send
+      else [])
+     @ [ if_dropdown_menu_item ~test:page_actions_source
          (if kotlin_host then
             dropdown_menu_item
               ~text_signal:
@@ -924,18 +947,11 @@ let android_unified_overflow_menu model_source send : t =
            finished := Some revision; if error = None then Signal.set editing None
          | _ -> ())
      | None -> ())));
-   let editor_attachment icon label identifier action =
-     if_dropdown_menu_item ~test:editor_active_source
-       (dropdown_menu_item ~icon:(`app icon)
-          ~text:(View_base.tr (Signal.sample model_source) label)
-          ~accessibility_identifier:identifier
-          ~on_press:(fun _ -> ignore (send (Model.PerformOutlinerToolbarAction action))) []) in
    mount context ?parent (View_property.with_add_property_picker model_source raw_source send (fun _ add_property add_picker ->
    let entries =
-     [
-       editor_attachment "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
-       editor_attachment "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
-       editor_attachment "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
+     android_editor_attachment_menu_items ~visible:editor_active_source
+       model_source send
+     @ [
        dropdown_menu_item ~icon:(`app "add")
          ~text:(View_base.tr (Signal.sample model_source) "New page")
          ~accessibility_identifier:"button.overflow.new-page"
@@ -1054,20 +1070,46 @@ let android_bottom_bar_visible (current : Model.logseq_model) =
   && not (View_base.graph_loading_visible_ current)
   && not (View_base.graph_picker_visible_ current)
 
+let android_bottom_bar_outer_fixed = 16 + 16 + 44 * 3 + 4
+let android_compact_editor_controls_width = 44 * 2 + 2
+
+let android_effective_bottom_bar_width (current : Model.logseq_model) =
+  let viewport = if current.viewport_width > 0 then current.viewport_width else 390 in
+  if viewport >= 600 && View_base.drawer_selected_ current then
+    let docked_width = min 320 (max 240 (viewport - 360)) in
+    max 0 (viewport - docked_width)
+  else viewport
+
+let android_compact_editor_fits_inline (current : Model.logseq_model) =
+  let count = if sync_status_visible current then 3 else 2 in
+  let effective = android_effective_bottom_bar_width current in
+  effective - android_bottom_bar_outer_fixed - android_compact_editor_controls_width >= count * 40
+
 let android_persistent_bottom_bar (context : Lui_ui.ui_context) shell_model model_source send : t =
   let tab_layout = Signal.cutoff (=) (Signal.map (fun (current : Model.logseq_model) ->
     let show_notifications = sync_status_visible current in
     let count = if show_notifications then 3 else 2 in
-    let viewport = if current.viewport_width > 0 then current.viewport_width else 390 in
-    let available = viewport - 16 - 44 * 3 - 16 - 4 in
-    let tab_width = max 40 (min 48 (available / count)) in
-    tab_width, show_notifications) shell_model) in
+    let effective = android_effective_bottom_bar_width current in
+    let reserved_middle =
+      if current.compact_editor_bar
+         && View_outliner.editing_task_block_active current
+         && android_compact_editor_fits_inline current
+      then android_compact_editor_controls_width
+      else 0
+    in
+    let available = effective - android_bottom_bar_outer_fixed - reserved_middle in
+    let tab_width = max 32 (min 48 (available / count)) in
+    tab_width, show_notifications) model_source) in
   let middle_mode = Signal.cutoff (=) (Signal.map (fun (current : Model.logseq_model) ->
     if View_base.outliner_editor_active_ current then
-      if current.compact_editor_bar then `Compact
-      else if current.viewport_width >= 600 then `Inline_full
+      if current.compact_editor_bar then
+        if View_outliner.editing_task_block_active current
+           && android_compact_editor_fits_inline current
+        then `Compact
+        else `Empty
+      else if android_effective_bottom_bar_width current >= 600 then `Inline_full
       else `Empty
-    else `Empty) shell_model) in
+    else `Empty) model_source) in
   column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0
     ~background:"surface-container-low"
     ~accessibility_identifier:"container.bottom.bar"
@@ -1112,8 +1154,14 @@ let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) mode
   if Lui_ui.host context = KotlinHost then
     let show_above_editor_strip = Signal.cutoff Bool.equal (Signal.map (fun (current : Model.logseq_model) ->
       View_base.bottom_chrome_editor_ current
-      && ((not current.compact_editor_bar && current.viewport_width < 600)
-          || (current.search_open && current.search_navigation_path <> []))) shell_model) in
+      &&
+      if current.compact_editor_bar then
+        View_outliner.editing_task_block_active current
+        && (not (android_compact_editor_fits_inline current)
+            || (current.search_open && current.search_navigation_path <> []))
+      else
+        android_effective_bottom_bar_width current < 600
+        || (current.search_open && current.search_navigation_path <> [])) model_source) in
     let compact_source = Signal.cutoff Bool.equal (Signal.map (fun (current : Model.logseq_model) ->
       current.compact_editor_bar) shell_model) in
     column ~container_relative_frame:`horizontal ~cross:`stretch ~gap:0
@@ -1154,7 +1202,7 @@ let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) mode
                separator [];
                reactive (fun compact ->
                  if compact then
-                   row ~cross:`center ~padding_horizontal:8 ~background:"surface-container-low"
+                   row ~cross:`center ~padding_horizontal:8 ~padding_vertical:4 ~background:"surface-container-low"
                      [ View_outliner.android_compact_editor_controls model_source send ]
                  else
                    View_outliner.android_full_editor_controls ~inline:false model_source send)

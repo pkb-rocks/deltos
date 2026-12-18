@@ -102,6 +102,7 @@ val outliner_editor_toolbar :
   Lui_ui.ui_context ->
   Model.logseq_model Signal.signal ->
   (Model.logseq_action -> 'a) -> Lui_elements.t
+val editing_task_block_active : Model.logseq_model -> bool
 val android_compact_editor_controls :
   Model.logseq_model Signal.signal ->
   (Model.logseq_action -> 'a) -> Lui_elements.t

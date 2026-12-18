@@ -2917,7 +2917,7 @@ let rec update (current : logseq_model) action =
         search_loading = false;
         search_loading_more = false;
         search_has_more = false;
-        pending_effects = remove_search_effects current.pending_effects;
+        pending_effects = remove_search_effects editing_ended.pending_effects;
         search_navigation_path = [];
       }
     in
@@ -2930,6 +2930,7 @@ let rec update (current : logseq_model) action =
   | RemoveComposerTag uuid ->
     {current with composer_tags = List.filter (fun (tag : sidebar_page) -> tag.uuid <> uuid) current.composer_tags}
   | ExpandComposer ->
+    let current = if current.search_open then update current CloseSearch else current in
     let current = cancel_outliner_editing current in
     let opened = { current with composer_expanded = true; composer_autofocus = true } in
     if current.destination = TasksDestination && current.selected_task_status = None then
