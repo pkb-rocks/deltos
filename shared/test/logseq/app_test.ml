@@ -12883,6 +12883,131 @@ let kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsive
       (200, true, false, 48, "320dp-at-160pct-200dp");
     ]
 
+let kotlin_new_page_exits_selection_mode_and_shows_composer () =
+  let application = App.create (kotlin_backend ()) in
+  let plain_row = outline_row "plain-1" "Plain note" in
+  let child_row = outline_row "child-1" "Child note" in
+  let unselect_count m =
+    List.length
+      (List.filter
+         (function Model.OutlinerToolbarEffect (_, "unselect") -> true | _ -> false)
+         m.Model.pending_effects)
+  in
+  start application;
+  send application (Model.ApplyAuthentication ("signedIn", None));
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row ];
+         journal_outliner_rows = [ plain_row ];
+       });
+  send application Model.ShowTasks;
+  flush application;
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  let find id = descendant_with_identifier renderer root id in
+  (* Path 1: Tasks -> Overflow -> Select -> Overflow -> New page *)
+  let overflow_tasks = find "button.overflow-menu" in
+  check ~msg:"Tasks overflow menu mounted" (overflow_tasks <> -1);
+  let select_item = descendant_with_identifier renderer overflow_tasks "tasks.menu.select" in
+  check ~msg:"Tasks overflow exposes Select" (select_item <> -1);
+  dispatch application (Lui_protocol.Press select_item);
+  flush application;
+  check ~msg:"Select enters tasks_selection_mode" (App.model application).tasks_selection_mode;
+  check ~msg:"Tasks selection mounts selection chrome" (find "row.outliner.selection-chrome" <> -1);
+  check_eq ~msg:"Composer stays hidden while Tasks selection is active" (find "field.composer") (-1);
+  let overflow_tasks_sel = find "button.overflow-menu" in
+  let new_page_tasks = descendant_with_identifier renderer overflow_tasks_sel "button.overflow.new-page" in
+  check ~msg:"New page remains reachable during Tasks selection" (new_page_tasks <> -1);
+  dispatch application (Lui_protocol.Press new_page_tasks);
+  flush application;
+  check ~msg:"New page clears tasks_selection_mode" (not (App.model application).tasks_selection_mode);
+  check ~msg:"New page expands composer after Tasks selection" (App.model application).composer_expanded;
+  check_eq ~msg:"New page hides selection chrome after Tasks selection"
+    (find "row.outliner.selection-chrome") (-1);
+  check ~msg:"New page mounts composer placement after Tasks selection"
+    (find "row.composer.placement" <> -1);
+  check ~msg:"New page mounts field.composer after Tasks selection"
+    (find "field.composer" <> -1);
+  (* Path 2: Outliner block selection -> Overflow -> New page *)
+  send application Model.DismissComposer;
+  send application Model.ShowJournals;
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row ];
+         journal_outliner_rows = [ plain_row ];
+         projection_outliner_selected_block_ids = [ "plain-1" ];
+         projection_outliner_selected_task_block_ids = [ "plain-1" ];
+       });
+  flush application;
+  check ~msg:"Block selection mounts selection chrome" (find "row.outliner.selection-chrome" <> -1);
+  check_eq ~msg:"Composer field absent while block selection active" (find "field.composer") (-1);
+  let unselect_before_p2 = unselect_count (App.model application) in
+  let overflow_outliner = find "button.overflow-menu" in
+  let new_page_outliner =
+    descendant_with_identifier renderer overflow_outliner "button.overflow.new-page"
+  in
+  check ~msg:"New page reachable during block selection" (new_page_outliner <> -1);
+  dispatch application (Lui_protocol.Press new_page_outliner);
+  flush application;
+  let m2 = App.model application in
+  check_eq ~msg:"New page clears outliner_selected_block_ids" m2.outliner_selected_block_ids [];
+  check_eq ~msg:"New page clears outliner_selected_task_block_ids"
+    m2.outliner_selected_task_block_ids [];
+  check_eq ~msg:"New page enqueues unselect effect" (unselect_count m2) (unselect_before_p2 + 1);
+  check ~msg:"New page expands composer from block selection" m2.composer_expanded;
+  check_eq ~msg:"Selection chrome clears after New page from block selection"
+    (find "row.outliner.selection-chrome") (-1);
+  check ~msg:"Composer placement mounts from block selection" (find "row.composer.placement" <> -1);
+  check ~msg:"Composer field mounts from block selection" (find "field.composer" <> -1);
+  (* Path 3: Ctrl+N (ExpandComposer) with selected block on pushed subpage route *)
+  send application Model.DismissComposer;
+  let sub_route =
+    {
+      (node_projection "page-1" "page-1" "Subpage Title" [] []) with
+      Model.node_outliner_rows = [ child_row ];
+      node_outliner_selected_block_ids = [ "child-1" ];
+    }
+  in
+  send application (Model.RequestAppNode "page-1");
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         node_routes = [ sub_route ];
+         outliner_rows = [ child_row ];
+         projection_outliner_selected_block_ids = [ "child-1" ];
+       });
+  flush application;
+  check ~msg:"Subpage selection mounts selection chrome" (find "row.outliner.selection-chrome" <> -1);
+  let unselect_before_p3 = unselect_count (App.model application) in
+  send application Model.ExpandComposer;
+  flush application;
+  let m3 = App.model application in
+  check_eq ~msg:"ExpandComposer clears subpage selected block ids" m3.outliner_selected_block_ids [];
+  check ~msg:"ExpandComposer clears route selected block ids"
+    (List.for_all
+       (fun (r : Model.node_projection) ->
+          r.node_outliner_selected_block_ids = [] && r.node_outliner_selected_task_block_ids = [])
+       m3.node_routes);
+  check_eq ~msg:"ExpandComposer enqueues unselect on subpage"
+    (unselect_count m3) (unselect_before_p3 + 1);
+  check_eq ~msg:"Selection chrome clears after ExpandComposer on subpage"
+    (find "row.outliner.selection-chrome") (-1);
+  check ~msg:"Composer placement mounts after ExpandComposer on subpage"
+    (find "row.composer.placement" <> -1);
+  check ~msg:"Composer field mounts after ExpandComposer on subpage"
+    (find "field.composer" <> -1)
+
 let cases =
   [
     case "local-only-mode-hides-cloud-auth-and-settings" local_only_mode_hides_cloud_auth_and_settings;
@@ -12892,6 +13017,7 @@ let cases =
     case "kotlin-search-result-page-overflow-exposes-editor-attachments" kotlin_search_result_page_overflow_exposes_editor_attachments;
     case "expand-composer-closes-active-search-and-shows-composer" expand_composer_closes_active_search_and_shows_composer;
     case "kotlin-compact-bottom-bar-reserves-task-date-width-and-falls-back-responsively" kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsively;
+    case "kotlin-new-page-exits-selection-mode-and-shows-composer" kotlin_new_page_exits_selection_mode_and_shows_composer;
     case "recovered snapshot prunes deleted navigation routes" recovered_snapshot_prunes_deleted_navigation_routes;
     case "recovered snapshot keeps a zoomed search result" recovered_snapshot_keeps_a_zoomed_search_result;
     case "recovered snapshot prunes search beneath an app link" recovered_snapshot_prunes_search_beneath_an_app_link;

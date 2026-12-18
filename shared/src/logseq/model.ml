@@ -1822,6 +1822,47 @@ let cancel_outliner_editing (current : logseq_model) =
     }
   | None -> current
 
+let clear_outliner_selection (current : logseq_model) =
+  let has_route_selection =
+    List.exists
+      (fun (route : node_projection) ->
+        route.node_outliner_selected_block_ids <> []
+        || route.node_outliner_selected_task_block_ids <> [])
+      current.node_routes
+  in
+  let had_block_selection =
+    current.outliner_selected_block_ids <> []
+    || current.outliner_selected_task_block_ids <> []
+    || has_route_selection
+  in
+  if not had_block_selection && not current.tasks_selection_mode then current
+  else
+    let node_routes =
+      if not has_route_selection then current.node_routes
+      else
+        List.map
+          (fun (route : node_projection) ->
+            {
+              route with
+              node_outliner_selected_block_ids = [];
+              node_outliner_selected_task_block_ids = [];
+            })
+          current.node_routes
+    in
+    let cleared =
+      {
+        current with
+        tasks_selection_mode = false;
+        outliner_selected_block_ids = [];
+        outliner_selected_task_block_ids = [];
+        node_routes;
+      }
+    in
+    if had_block_selection then
+      enqueue_effect cleared
+        (OutlinerToolbarEffect (cleared.next_effect_id, "unselect"))
+    else cleared
+
 let settle_hidden_task_editor ?(remount = false) current =
   let options = current.tasks_view in
   match current.destination, current.outliner_edit_scope with
@@ -2936,6 +2977,7 @@ let rec update (current : logseq_model) action =
   | ExpandComposer ->
     let current = if current.search_open then update current CloseSearch else current in
     let current = cancel_outliner_editing current in
+    let current = clear_outliner_selection current in
     let opened = { current with composer_expanded = true; composer_autofocus = true } in
     if current.destination = TasksDestination && current.selected_task_status = None then
       { opened with selected_task_status = default_task_status current.task_statuses; composer_task_defaulted = true }
