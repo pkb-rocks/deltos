@@ -35,7 +35,7 @@ appId: rocks.pkb.deltos
 - assertVisible:
     id: "section.node.linked-references"
 - assertVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"
 - assertNotVisible:
     id: "button.content-mode"
 - tapOn:
@@ -72,7 +72,8 @@ appId: rocks.pkb.deltos
 - assertNotVisible: "In progress"
 - tapOn:
     id: "button.navigation.back"
-- assertVisible: "Journals"
+- assertVisible:
+    id: "pane.journals"
 - assertVisible:
     id: "button.sidebar"
 - tapOn:

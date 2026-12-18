@@ -22,7 +22,7 @@ appId: rocks.pkb.deltos
 - assertVisible:
     id: "button.outliner.editor.pageReference"
 - tapOn:
-    id: "button.outliner.editor.more"
+    id: "button.overflow-menu"
 - assertVisible:
     id: "button.outliner.editor.camera"
 - assertVisible:
@@ -92,7 +92,9 @@ appId: rocks.pkb.deltos
 - assertNotVisible: "outliner_effect_failed"
 - tapOn: "Hide keyboard"
 - assertVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"
+- assertNotVisible:
+    id: "toolbar.outliner.editor"
 - assertNotVisible:
     id: "button.outliner.selection.done"
 - swipe:

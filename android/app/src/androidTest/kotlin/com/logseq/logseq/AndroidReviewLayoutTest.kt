@@ -477,10 +477,10 @@ class AndroidReviewLayoutTest {
         ui.onNodeWithTag("button.sidebar").performClick()
         val sidebar = ui.onNodeWithTag("sidebar.navigation").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        val header = ui.onNodeWithTag("header.main").assertIsDisplayed()
+        val mainBar = ui.onNodeWithTag("container.bottom.bar").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("The main header is to the right of the sidebar", header.left >= sidebar.right - 1f)
-        assertTrue("Main content retains usable width", header.width / configuredDensity >= 400f)
+        assertTrue("The main bottom bar is to the right of the sidebar", mainBar.left >= sidebar.right - 1f)
+        assertTrue("Main content retains usable width", mainBar.width / configuredDensity >= 400f)
         ui.onNodeWithTag("link.sidebar.home").performClick()
         ui.onNodeWithTag("sidebar.navigation").assertIsDisplayed()
         ui.onNodeWithTag("button.graph-switch").assertIsDisplayed().performClick()
@@ -490,14 +490,14 @@ class AndroidReviewLayoutTest {
             swipe(Offset(width * 0.9f, centerY), Offset(width * 0.1f, centerY), durationMillis = 350)
         }
         ui.onNodeWithTag("link.sidebar.home").assertIsNotDisplayed()
-        val expandedHeader = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
-        assertTrue("Closing the sidebar gives its width back to the main content", expandedHeader.left < header.left - 100f)
+        val expandedMainBar = ui.onNodeWithTag("container.bottom.bar").fetchSemanticsNode().boundsInRoot
+        assertTrue("Closing the sidebar gives its width back to the main content", expandedMainBar.left < mainBar.left - 100f)
         ui.onRoot().performTouchInput {
             swipeRight(startX = width * 0.08f, endX = width * 0.78f, durationMillis = 350)
         }
         ui.onNodeWithTag("link.sidebar.home").assertIsDisplayed()
-        val reopenedHeader = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
-        assertEquals("Swiping right reopens the sidebar beside the main content", header.left, reopenedHeader.left, 1f)
+        val reopenedMainBar = ui.onNodeWithTag("container.bottom.bar").fetchSemanticsNode().boundsInRoot
+        assertEquals("Swiping right reopens the sidebar beside the main content", mainBar.left, reopenedMainBar.left, 1f)
     }
 
     @Test fun settingsMenuSelectionSurvivesItsOwnDismissal() {
@@ -510,7 +510,7 @@ class AndroidReviewLayoutTest {
 
     @Test fun syncLabelsAndValuesHaveNativeRowSpacing() {
         app("Server unavailable")
-        ui.onNodeWithTag("button.journals.more").performClick()
+        ui.onNodeWithTag("button.overflow-menu").performClick()
         ui.onNodeWithTag("sync.failed").performClick()
         val label = ui.onNodeWithText("Status", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val value = ui.onNodeWithText("Sync failed", useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -531,7 +531,7 @@ class AndroidReviewLayoutTest {
 
     @Test fun longSyncErrorsScrollWithoutHidingActions() {
         app((1..24).joinToString("\n") { "Network error line $it: server is unavailable" })
-        ui.onNodeWithTag("button.journals.more").performClick()
+        ui.onNodeWithTag("button.overflow-menu").performClick()
         ui.onNodeWithTag("sync.failed").performClick()
         ui.onNodeWithText("Sync status").assertIsDisplayed()
         ui.onNodeWithTag("button.sync-now").assertIsDisplayed()

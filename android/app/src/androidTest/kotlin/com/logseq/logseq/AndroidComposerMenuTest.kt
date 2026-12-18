@@ -64,8 +64,13 @@ class AndroidComposerMenuTest {
             "graphName":"Composer test","selectedGraphId":"composer-test",
             "isGraphUnlocked":true,"outlinerRows":[]}}"""))
         content(backend, root)
-        ui.onNodeWithTag("button.composer.expand").performClick()
+        expandComposer()
         ui.onNodeWithTag("field.composer").performTextInput("Unsent draft 中文")
+    }
+
+    private fun expandComposer() {
+        ui.onNodeWithTag("button.overflow-menu").performClick()
+        ui.onNodeWithTag("button.overflow.new-page").performClick()
     }
 
     private fun content(backend: LuiBackend, root: Long) {
@@ -133,7 +138,8 @@ class AndroidComposerMenuTest {
         composer()
         ui.onNodeWithTag("surface.composer.dismiss").performClick()
         ui.onNodeWithTag("field.composer").assertDoesNotExist()
-        ui.onNodeWithTag("button.composer.expand").assertIsDisplayed().performClick()
+        ui.onNodeWithTag("button.overflow-menu").assertIsDisplayed()
+        expandComposer()
         ui.onNodeWithTag("field.composer").assertTextEquals("Unsent draft 中文")
     }
 

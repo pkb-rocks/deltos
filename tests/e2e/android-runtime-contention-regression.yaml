@@ -5,15 +5,19 @@ appId: rocks.pkb.deltos
     commands:
       - launchApp
       - extendedWaitUntil:
-          visible: "Journals"
+          visible:
+            id: "pane.journals"
           timeout: 30000
-      # Android 16's accessibility driver intermittently lists the testTag in
-      # hierarchy output but fails to match it immediately after process start.
+      - extendedWaitUntil:
+          visible:
+            id: "button.sidebar"
+          timeout: 30000
       - tapOn:
-          point: "7%,8%"
+          id: "button.sidebar"
       - extendedWaitUntil:
           visible:
             id: "sidebar.navigation"
           timeout: 30000
       - back
-      - assertVisible: "Journals"
+      - assertVisible:
+          id: "pane.journals"

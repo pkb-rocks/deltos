@@ -14,7 +14,7 @@ appId: rocks.pkb.deltos
       id: "flashcard.question"
     timeout: 10000
 - assertVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"
 - assertVisible:
     id: "button.search"
 - assertVisible: 'The capital of France is \[…\]'

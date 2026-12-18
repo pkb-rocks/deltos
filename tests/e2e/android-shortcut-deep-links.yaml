@@ -13,8 +13,8 @@ appId: rocks.pkb.deltos
     visible:
       id: "surface.composer.root"
     timeout: 10000
-- assertNotVisible:
-    id: "button.composer.expand"
+- assertVisible:
+    id: "field.composer"
 - openLink: "logseq://journal"
 - extendedWaitUntil:
     visible:

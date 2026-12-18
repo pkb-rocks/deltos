@@ -3,12 +3,14 @@ appId: rocks.pkb.deltos
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "button.overflow-menu"
     timeout: 30000
 - assertVisible:
     id: "button.search"
 - tapOn:
-    id: "button.composer.expand"
+    id: "button.overflow-menu"
+- tapOn:
+    id: "button.overflow.new-page"
 - assertVisible:
     id: "field.composer"
 - assertVisible:
@@ -30,7 +32,9 @@ appId: rocks.pkb.deltos
 - hideKeyboard
 - pressKey: BACK
 - assertVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"
+- assertNotVisible:
+    id: "field.composer"
 - tapOn:
     id: "button.search"
 - assertVisible:
@@ -62,7 +66,7 @@ appId: rocks.pkb.deltos
 - hideKeyboard
 - pressKey: BACK
 - assertVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"
 - scrollUntilVisible:
     element:
       text: "Android E2E capture"

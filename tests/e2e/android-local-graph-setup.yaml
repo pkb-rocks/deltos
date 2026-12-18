@@ -23,7 +23,7 @@ appId: rocks.pkb.deltos
 - assertNotVisible:
     id: "journals.loading"
 - assertNotVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"
 - assertNotVisible:
     id: "button.search"
 - assertNotVisible:
@@ -50,9 +50,11 @@ appId: rocks.pkb.deltos
     id: "button.graph-add.confirm"
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "container.bottom.bar"
     timeout: 60000
 - assertVisible:
     id: "button.search"
+- assertVisible:
+    id: "button.overflow-menu"
 - assertNotVisible:
     id: "screen.graph-picker"
