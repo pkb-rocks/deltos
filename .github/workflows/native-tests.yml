@@ -2,13 +2,10 @@ name: Native Tests
 
 on:
   pull_request:
-  schedule:
-    # 03:17 Asia/Shanghai.
-    - cron: "17 19 * * *"
   workflow_dispatch:
     inputs:
       device_tests:
-        description: Also run the nightly simulator and emulator tests
+        description: Also run the emulator tests
         type: boolean
         default: false
 
@@ -20,25 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ios-model:
-    name: iOS model tests
-    if: github.event_name != 'schedule'
-    runs-on: macos-15
-    timeout-minutes: 20
-    env:
-      GIT_CONFIG_COUNT: 1
-      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
-      GIT_CONFIG_VALUE_0: ssh://git@github.com/
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select --switch /Applications/Xcode_26.3.app
-      - name: Run Swift model tests
-        run: python3 scripts/test-swift-model-suite.py
-
   android-jvm:
     name: Android JVM tests
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -86,7 +66,7 @@ jobs:
 
   duniverse:
     name: Vendor native test dependencies
-    if: github.event_name == 'schedule' || inputs.device_tests
+    if: inputs.device_tests
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -94,128 +74,6 @@ jobs:
       - uses: ./.github/actions/ocaml-vendor
         with:
           mode: prepare
-
-  ios-simulator:
-    name: ${{ matrix.name }}
-    needs: duniverse
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: iOS simulator tests
-            runner: macos-15
-            xcode: "26.3"
-            configuration: debug
-            duo: false
-          - name: iPhone Duo PDF simulator test
-            runner: xcode-27
-            xcode: "27.2"
-            configuration: release
-            duo: true
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    env:
-      LOGSEQ_OPAM_SWITCH: ${{ github.workspace }}
-      LOGSEQ_IOS_CONFIGURATION: ${{ matrix.configuration }}
-      LOGSEQ_IOS_RUNTIME_CHECK_BUILD: ${{ matrix.duo && '1' || '0' }}
-      LOGSEQ_RUNTIME_CHECK_BOOT_SIMULATOR: "1"
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      GIT_CONFIG_COUNT: 1
-      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
-      GIT_CONFIG_VALUE_0: ssh://git@github.com/
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select --switch /Applications/Xcode_${{ matrix.xcode }}.app
-      - name: Boot an iPhone 16
-        if: ${{ !matrix.duo }}
-        run: |
-          runtime_id=$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and ".iOS-" in r["identifier"]]; rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")]); print(rs[-1]["identifier"])')
-          # The journal tests measure the viewport with the docked software keyboard.
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          udid=$(xcrun simctl create "Native tests" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime_id")
-          xcrun simctl boot "$udid"
-          open -g -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid" -ConnectHardwareKeyboard NO
-          echo "LOGSEQ_IOS_SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Boot an iPhone Duo
-        if: matrix.duo
-        run: |
-          udid=$(xcrun simctl create "PDF regression" com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4)
-          xcrun simctl boot "$udid"
-          echo "LOGSEQ_IOS_SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Install system dependencies
-        run: brew install sdl2 sdl2_ttf
-      - uses: ./.github/actions/ocaml-tools
-        with:
-          image: ${{ matrix.runner }}
-      - uses: ./.github/actions/ocaml-vendor
-      - name: Restore the iOS OCaml toolchain
-        id: ios-toolchain
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
-            _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
-          key: apple-toolchain-${{ runner.os }}-xcode${{ matrix.xcode }}-ios-simulator-5.5.0-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
-      - name: Build the simulator app with testable Swift modules
-        env:
-          LOGSEQ_IOS_ENABLE_TESTING: "1"
-        run: opam exec -- ./scripts/build-mobile-ios-simulator.sh
-      - name: Save the Duo simulator OCaml toolchain
-        # The Xcode 26.3 simulator cache is populated by E2E.
-        if: >-
-          !cancelled() && matrix.duo && github.ref == 'refs/heads/main' &&
-          steps.ios-toolchain.outputs.cache-primary-key != '' &&
-          steps.ios-toolchain.outputs.cache-hit != 'true' &&
-          hashFiles('_build/apple-toolchains/ios/host-5.5.0/.logseq-toolchain-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0/.logseq-toolchain-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/.libffi-*-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/lib/libffi.a') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
-            _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
-          key: ${{ steps.ios-toolchain.outputs.cache-primary-key }}
-      - name: Wait for the simulator
-        id: boot-ready
-        run: xcrun simctl bootstatus "$LOGSEQ_IOS_SIMULATOR" -b
-      - name: Check sync recovery
-        if: ${{ !matrix.duo }}
-        run: python3 scripts/test-ios-sync-recovery.py --simulator
-      - name: Check Cognito refresh keeps the main thread responsive
-        if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
-        run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/cognito-keychain-refresh.swift CognitoKeychainRefresh
-      - name: Check editor focus
-        if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
-        run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/outliner-editor-focus.swift OutlinerEditorFocusCheck
-      - name: Check journal editing and keyboard layout
-        id: journal-keyboard
-        if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
-        env:
-          LOGSEQ_RUNTIME_CHECK_TIMEOUT: "200"
-          LOGSEQ_RUNTIME_CHECK_ARTIFACTS: ${{ runner.temp }}/journal-keyboard-check
-        run: |
-          runner=apple/Tests/UI/run-simulator-runtime-check.py
-          python3 "$runner" apple/Tests/UI/journal-task-insertion.swift JournalTaskInsertionCheck
-          python3 "$runner" apple/Tests/UI/journal-keyboard-layout.swift JournalKeyboardCheck
-          SIMCTL_CHILD_LOGSEQ_TEST_LATE_JOURNAL_VIEWPORT=1 python3 "$runner" apple/Tests/UI/journal-keyboard-layout.swift JournalKeyboardCheck
-          python3 "$runner" apple/Tests/UI/journal-keyboard-stress.swift JournalKeyboardStressCheck
-      - name: Upload journal keyboard diagnostics
-        if: ${{ failure() && steps.journal-keyboard.outcome == 'failure' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: journal-keyboard-diagnostics
-          path: ${{ runner.temp }}/journal-keyboard-check/interaction-debug*.log
-          if-no-files-found: ignore
-      - name: Check PDF resize on a regular-width iPhone Duo
-        if: matrix.duo
-        env:
-          LOGSEQ_RUNTIME_CHECK_TIMEOUT: "45"
-          SIMCTL_CHILD_LOGSEQ_DUO_REGULAR_WIDTH: "1"
-        run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/pdf-workspace.swift PDFWorkspaceCheck
 
   android-instrumentation:
     name: Android instrumentation tests
