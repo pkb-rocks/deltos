@@ -317,30 +317,38 @@ let notification_label current =
   then title ^ ", " ^ copy current "Unread notifications"
   else title
 
-let notification_menu ~android source send =
+let notification_menu_items ?visible source send =
   let current = Signal.sample source in
   let push_label model = copy model (if model.Model.push_preferences.enabled
     then "Turn off comment and reaction notifications" else "Enable comment and reaction notifications") in
+  let gate item = match visible with
+    | Some test -> if_dropdown_menu_item ~test item
+    | None -> item in
+  [
+    gate (dropdown_menu_item ~text:(copy current "Mark all as read") ~icon:(`app "selection-done")
+      ~disabled_signal:(Signal.map (fun current -> Model.notification_count current = 0) source)
+      ~accessibility_identifier:"button.notifications.read-all"
+      ~on_press:(send_event send Model.ReadAllNotifications) []);
+    gate (dropdown_menu_item ~text:(copy current "Only show the past month")
+      ~selected_signal:(Signal.map (fun current -> current.Model.notifications_recent_only) source)
+      ~accessibility_identifier:"button.notifications.recent-only"
+      ~on_press:(send_event send Model.ToggleRecentNotifications) []);
+    gate (dropdown_menu_item ~text_signal:(Signal.map push_label source) ~icon:(`app "tab-notifications")
+      ~disabled_signal:(Signal.map Model.saving_push_preferences source)
+      ~accessibility_identifier:"button.notifications.system"
+      ~on_press:(fun _ ->
+        let preferences = (Signal.sample source).Model.push_preferences in
+        ignore (send (Model.SetPushPreference {preferences with enabled = not preferences.enabled}))) []);
+  ]
+
+let notification_menu ~android source send =
+  let current = Signal.sample source in
   box ~width:44 ~height:44 [
     menu ~icon:(`app "more-horiz")
       ?foreground:(if android then Some "foreground" else None)
       ?style_class:(if android then None else Some "capsule") ~label:(copy current "More")
-      ~accessibility_identifier:"button.notifications.more" [
-      dropdown_menu_item ~text:(copy current "Mark all as read") ~icon:(`app "selection-done")
-        ~disabled_signal:(Signal.map (fun current -> Model.notification_count current = 0) source)
-        ~accessibility_identifier:"button.notifications.read-all"
-        ~on_press:(send_event send Model.ReadAllNotifications) [];
-      dropdown_menu_item ~text:(copy current "Only show the past month")
-        ~selected_signal:(Signal.map (fun current -> current.Model.notifications_recent_only) source)
-        ~accessibility_identifier:"button.notifications.recent-only"
-        ~on_press:(send_event send Model.ToggleRecentNotifications) [];
-      dropdown_menu_item ~text_signal:(Signal.map push_label source) ~icon:(`app "tab-notifications")
-        ~disabled_signal:(Signal.map Model.saving_push_preferences source)
-        ~accessibility_identifier:"button.notifications.system"
-        ~on_press:(fun _ ->
-          let preferences = (Signal.sample source).Model.push_preferences in
-          ignore (send (Model.SetPushPreference {preferences with enabled = not preferences.enabled}))) [];
-    ];
+      ~accessibility_identifier:"button.notifications.more"
+      (notification_menu_items source send);
   ]
 
 let notification_screen (context : Lui_ui.ui_context) ~bottom_spacing source send =

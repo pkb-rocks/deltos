@@ -18,7 +18,7 @@ appId: rocks.pkb.deltos
     id: "button.auth.submit"
 - extendedWaitUntil:
     visible:
-      id: "screen.graph-picker|button.composer.expand"
+      id: "screen.graph-picker|button.overflow-menu"
     timeout: 60000
 - runFlow:
     file: "android-graph-picker-sheet.yaml"
@@ -52,7 +52,7 @@ appId: rocks.pkb.deltos
           file: "android-graph-picker-open.yaml"
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "button.overflow-menu"
     timeout: 60000
 - tapOn:
     id: "button.overflow-menu"
@@ -64,4 +64,4 @@ appId: rocks.pkb.deltos
 - tapOn:
     id: "button.connection.apply"
 - assertVisible:
-    id: "button.composer.expand"
+    id: "container.bottom.bar"

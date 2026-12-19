@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.logseq.logseq.EditorCursorShape
+import com.logseq.logseq.HardwareKeyboardBarMode
 import com.logseq.logseq.R
 import com.logseq.logseq.TypingRedrawThrottle
 import java.util.Locale
@@ -90,6 +91,11 @@ internal data class EditorAppearanceStrings(
     val typingThrottleOff: String,
     val typingThrottleMsPattern: String,
     val typingThrottleHint: String,
+    val toolbarSection: String,
+    val toolbarAuto: String,
+    val toolbarCompact: String,
+    val toolbarFull: String,
+    val toolbarHint: String,
     val done: String,
 ) {
     fun formatPercent(percent: Int): String = String.format(Locale.ROOT, sizePercentPattern, percent)
@@ -104,6 +110,12 @@ internal data class EditorAppearanceStrings(
     fun typingThrottleLabel(throttle: TypingRedrawThrottle): String = when (throttle) {
         TypingRedrawThrottle.Off -> typingThrottleOff
         else -> String.format(Locale.ROOT, typingThrottleMsPattern, throttle.intervalMs)
+    }
+
+    fun hardwareKeyboardBarLabel(mode: HardwareKeyboardBarMode): String = when (mode) {
+        HardwareKeyboardBarMode.Auto -> toolbarAuto
+        HardwareKeyboardBarMode.AlwaysCompact -> toolbarCompact
+        HardwareKeyboardBarMode.AlwaysFull -> toolbarFull
     }
 }
 
@@ -178,6 +190,11 @@ private fun loadEditorAppearanceStrings(
     typingThrottleOff = resources.getString(R.string.editor_typing_throttle_off),
     typingThrottleMsPattern = resources.getString(R.string.editor_typing_throttle_ms),
     typingThrottleHint = resources.getString(R.string.editor_typing_throttle_hint),
+    toolbarSection = resources.getString(R.string.editor_toolbar_section),
+    toolbarAuto = resources.getString(R.string.editor_toolbar_auto),
+    toolbarCompact = resources.getString(R.string.editor_toolbar_compact),
+    toolbarFull = resources.getString(R.string.editor_toolbar_full),
+    toolbarHint = resources.getString(R.string.editor_toolbar_hint),
     done = resources.getString(R.string.editor_done),
 )
 
@@ -218,6 +235,11 @@ internal val germanEditorAppearanceStrings = EditorAppearanceStrings(
     typingThrottleOff = "Aus",
     typingThrottleMsPattern = "%1\$d ms",
     typingThrottleHint = "Fasst schnelles Tippen auf E-Paper zu weniger Bildaufbauten zusammen. Das erste Zeichen erscheint sofort.",
+    toolbarSection = "Werkzeugleiste",
+    toolbarAuto = "Automatisch",
+    toolbarCompact = "Immer kompakt",
+    toolbarFull = "Immer vollständig",
+    toolbarHint = "Automatisch blendet Touch-Bearbeitungsschaltflächen aus, sobald eine physische Tastatur verbunden ist.",
     done = "Fertig",
 )
 

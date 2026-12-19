@@ -557,7 +557,245 @@ let tag_snapshots_defer_editor_values () = R.with_runtime (fun session runtime c
   check_eq ~msg:"loading editor values never stages a graph operation"
     (Graph_runtime.pending_operations runtime) before)
 
+let new_page_from_search_clears_restored_selection () =
+  let decode_projection response =
+    match Response_snapshot.decode_response response with
+    | Ok value -> value
+    | Error message -> fail message
+  in
+  let execute_ui_effect session app eff =
+    let id, kind, fields =
+      match eff with
+      | Model.OpenAppNodeEffect (id, uuid)
+      | Model.OpenSearchNodeEffect (id, uuid) ->
+        (id, "open-node", [ "text", `String uuid ])
+      | Model.LongPressOutlinerBlockEffect (id, uuid) ->
+        (id, "long-press-outliner-block", [ "text", `String uuid ])
+      | Model.CloseSearchNodeEffect (id, uuid) ->
+        (id, "close-node", [ "text", `String uuid ])
+      | Model.OutlinerToolbarEffect (id, action) ->
+        (id, "outliner-toolbar", [ "text", `String action ])
+      | _ -> fail "Unexpected effect during search composer roundtrip"
+    in
+    App_test.send app (Model.DequeueEffect id);
+    let response = Core_effect_test.execute session kind fields in
+    check_eq ~msg:(J.to_string response) (member "ok" response) (`Bool true);
+    let projection = decode_projection (J.to_string response) in
+    App_test.send app (Model.ApplyCoreSnapshot projection);
+    App_test.send app (Model.ResolveEffect (id, true, ""));
+    App_test.flush app;
+    projection
+  in
+  let drain_setup session app =
+    let rec loop remaining =
+      if remaining = 0 then
+        fail "Setup effect drain exceeded step limit"
+      else
+        match (App.model app).Model.pending_effects with
+        | [] -> ()
+        | ( Model.OpenAppNodeEffect _ | Model.OpenSearchNodeEffect _
+          | Model.LongPressOutlinerBlockEffect _ ) as eff :: _ ->
+          ignore (execute_ui_effect session app eff);
+          loop (remaining - 1)
+        | Model.LoadPageReferencesEffect (id, uuid) :: _ ->
+          App_test.send app (Model.DequeueEffect id);
+          let response =
+            Core_effect_test.execute session "load-page-references"
+              [ "text", `String uuid ]
+          in
+          check_eq ~msg:(J.to_string response) (member "ok" response)
+            (`Bool true);
+          let projection = decode_projection (J.to_string response) in
+          App_test.send app (Model.ApplyCoreSnapshot projection);
+          App_test.send app (Model.ResolveEffect (id, true, ""));
+          App_test.flush app;
+          loop (remaining - 1)
+        | eff :: _ ->
+          let id = Model.effect_id eff in
+          App_test.send app (Model.DequeueEffect id);
+          App_test.send app (Model.ResolveEffect (id, true, ""));
+          App_test.flush app;
+          loop (remaining - 1)
+    in
+    loop 32
+  in
+  let rec expect_close_then_unselect expected_closes effects =
+    match (expected_closes, effects) with
+    | [], [ (Model.OutlinerToolbarEffect (_, "unselect") as unselect_eff) ] ->
+      ([], unselect_eff)
+    | expected :: rest_expected,
+      (Model.CloseSearchNodeEffect (_, uuid) as close_eff) :: rest_effects
+      when uuid = expected ->
+      let closes, unselect_eff =
+        expect_close_then_unselect rest_expected rest_effects
+      in
+      (close_eff :: closes, unselect_eff)
+    | _ ->
+      fail
+        "Expected CloseSearchNodeEffect sequence followed by OutlinerToolbarEffect unselect"
+  in
+  List.iter
+    (fun (underlying, search_pages) ->
+       R.with_runtime (fun session _ _ ->
+         Q.with_ui App_test.kotlin_backend (Rpc_session.snapshot_visible session)
+           (fun app ->
+              Option.iter
+                (fun uuid -> App_test.send app (Model.RequestAppNode uuid))
+                underlying;
+              drain_setup session app;
+              App_test.send app (Model.LongPressOutlinerBlock Q.alpha);
+              let selected_snapshot =
+                match (App.model app).Model.pending_effects with
+                | [ eff ] -> execute_ui_effect session app eff
+                | _ -> fail "Expected single long-press selection effect"
+              in
+              check_eq ~msg:"Core selects target block on underlying screen"
+                selected_snapshot.Model.projection_outliner_selected_block_ids
+                [ Q.alpha ];
+              App_test.send app Model.OpenSearch;
+              List.iter
+                (fun uuid ->
+                   App_test.send app (Model.RequestSearchNode uuid);
+                   drain_setup session app)
+                search_pages;
+              let runtime = Lui_app.runtime app in
+              let find id =
+                App_test.descendant_with_identifier runtime
+                  (Lui_app.root_node app) id
+              in
+              let search_model = App.model app in
+              check ~msg:"Search result route is active" search_model.search_open;
+              check_eq ~msg:"Search result stack matches pushed pages"
+                search_model.search_navigation_path
+                (List.map (fun uuid -> Model.NodeRoute uuid) search_pages);
+              check_eq ~msg:"Search route starts with empty projected selection"
+                search_model.outliner_selected_block_ids [];
+              check_eq ~msg:"Setup effects settled before New page"
+                (search_model.pending_effects @ search_model.in_flight_effects) [];
+              let overflow_node = find "button.overflow-menu" in
+              check ~msg:"Search route mounts bottom overflow menu"
+                (overflow_node <> -1);
+              let new_page_node =
+                App_test.descendant_with_identifier runtime overflow_node
+                  "button.overflow.new-page"
+              in
+              check ~msg:"Overflow exposes New page on pushed search route"
+                (new_page_node <> -1);
+              App_test.dispatch app (Lui_protocol.Press new_page_node);
+              App_test.flush app;
+              let after_press = App.model app in
+              check ~msg:"New page closes search" (not after_press.search_open);
+              check_eq ~msg:"New page clears search navigation path"
+                after_press.search_navigation_path [];
+              check ~msg:"New page expands composer immediately"
+                after_press.composer_expanded;
+              check_eq ~msg:"Selection chrome hidden immediately after New page"
+                (find "row.outliner.selection-chrome") (-1);
+              check ~msg:"Composer placement mounts immediately after New page"
+                (find "row.composer.placement" <> -1);
+              check ~msg:"Composer field mounts immediately after New page"
+                (find "field.composer" <> -1);
+              let close_effects, unselect_effect =
+                expect_close_then_unselect (List.rev search_pages)
+                  after_press.pending_effects
+              in
+              let final_close_snapshot =
+                List.fold_left
+                  (fun _ close_effect ->
+                     let snap = execute_ui_effect session app close_effect in
+                     let m = App.model app in
+                     check_eq
+                       ~msg:
+                         "UI suppresses selection across intermediate closeNode snapshots"
+                       m.outliner_selected_block_ids [];
+                     check
+                       ~msg:
+                         "Route projections suppress selection while unselect is pending"
+                       (List.for_all
+                          (fun (route : Model.node_projection) ->
+                             route.node_outliner_selected_block_ids = []
+                             && route.node_outliner_selected_task_block_ids = [])
+                          m.node_routes);
+                     check
+                       ~msg:"Composer stays expanded across closeNode snapshots"
+                       m.composer_expanded;
+                     check_eq
+                       ~msg:
+                         "Selection chrome stays hidden across closeNode snapshots"
+                       (find "row.outliner.selection-chrome") (-1);
+                     check
+                       ~msg:
+                         "Composer placement stays mounted across closeNode snapshots"
+                       (find "row.composer.placement" <> -1);
+                     check
+                       ~msg:
+                         "Composer field stays mounted across closeNode snapshots"
+                       (find "field.composer" <> -1);
+                     Some snap)
+                  None close_effects
+                |> Option.get
+              in
+              check_eq
+                ~msg:
+                  "Final Core closeNode restores saved underlying selection before unselect"
+                final_close_snapshot.Model.projection_outliner_selected_block_ids
+                [ Q.alpha ];
+              let unselect_snapshot =
+                execute_ui_effect session app unselect_effect
+              in
+              check_eq ~msg:"Core unselect effect clears restored selection"
+                unselect_snapshot.Model.projection_outliner_selected_block_ids [];
+              let settled = App.model app in
+              check_eq ~msg:"Settled model has empty selection"
+                settled.outliner_selected_block_ids [];
+              check ~msg:"Settled model keeps composer expanded"
+                settled.composer_expanded;
+              check ~msg:"Close and unselect effects settled"
+                (not
+                   (List.exists
+                      (function
+                        | Model.CloseSearchNodeEffect _
+                        | Model.OutlinerToolbarEffect (_, "unselect") -> true
+                        | _ -> false)
+                      (settled.pending_effects @ settled.in_flight_effects)));
+              check_eq ~msg:"Selection chrome stays hidden after settle"
+                (find "row.outliner.selection-chrome") (-1);
+              check ~msg:"Composer placement remains mounted after settle"
+                (find "row.composer.placement" <> -1);
+              check ~msg:"Composer field remains mounted after settle"
+                (find "field.composer" <> -1);
+              let live_snapshot =
+                decode_projection (Rpc_session.snapshot_visible session)
+              in
+              check_eq ~msg:"Fresh Core snapshot retains cleared selection"
+                live_snapshot.Model.projection_outliner_selected_block_ids [];
+              App_test.send app (Model.ApplyCoreSnapshot live_snapshot);
+              App_test.flush app;
+              let refreshed = App.model app in
+              check_eq ~msg:"Future snapshot after unselect keeps empty selection"
+                refreshed.outliner_selected_block_ids [];
+              check ~msg:"Future snapshot after unselect keeps composer expanded"
+                refreshed.composer_expanded;
+              check_eq
+                ~msg:
+                  "Selection chrome stays hidden on future snapshot after unselect"
+                (find "row.outliner.selection-chrome") (-1);
+              check
+                ~msg:
+                  "Composer placement stays mounted on future snapshot after unselect"
+                (find "row.composer.placement" <> -1);
+              check
+                ~msg:
+                  "Composer field stays mounted on future snapshot after unselect"
+                (find "field.composer" <> -1))))
+    [
+      (None, [ Q.project ]);
+      (Some Q.page, [ Q.project ]);
+      (None, [ Q.beta; Q.project ]);
+    ]
+
 let cases = [
+  case "New page from search clears restored underlying selection" new_page_from_search_clears_restored_selection;
   case "tag snapshots defer values while lazy editors retain scoped candidates" tag_snapshots_defer_editor_values;
   case "large tag pickers mount incrementally and search the complete catalog" large_tag_pickers_mount_in_pages_without_losing_candidates;
   case "node picker scopes exclude previously assigned values" node_pickers_exclude_values_outside_configured_tags;

@@ -116,11 +116,11 @@ class AndroidComposerImeTest {
         context.startActivity(requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         waitFor(timeout = 90_000) { it.viewIdResourceName == "list.outliner" }
-        val composer = waitFor {
-            it.viewIdResourceName == "button.composer.expand" || it.viewIdResourceName == "field.composer"
+        waitFor {
+            it.viewIdResourceName == "button.overflow-menu" || it.viewIdResourceName == "field.composer"
         }
-        wasCollapsed = composer.viewIdResourceName == "button.composer.expand"
-        if (wasCollapsed) click("button.composer.expand")
+        wasCollapsed = node { it.viewIdResourceName == "field.composer" } == null
+        if (wasCollapsed) expandComposer()
         val input = field()
         originalDraft = if (input.isShowingHintText) "" else input.text?.toString().orEmpty()
         click("field.composer")
@@ -138,10 +138,10 @@ class AndroidComposerImeTest {
         keyboardImage = null
         val original = originalDraft ?: return
         if (node { it.text?.toString() == "File" } != null) back()
-        val composer = waitFor {
-            it.viewIdResourceName == "field.composer" || it.viewIdResourceName == "button.composer.expand"
+        waitFor {
+            it.viewIdResourceName == "field.composer" || it.viewIdResourceName == "button.overflow-menu"
         }
-        if (composer.viewIdResourceName == "button.composer.expand") click("button.composer.expand")
+        if (node { it.viewIdResourceName == "field.composer" } == null) expandComposer()
         control("button.task-status")
         if (taskToggleIsOn()) {
             click("button.task-status")
@@ -149,6 +149,11 @@ class AndroidComposerImeTest {
         waitUntil { !taskToggleIsOn() }
         setDraft(original)
         if (wasCollapsed) click("surface.composer.dismiss")
+    }
+
+    private fun expandComposer() {
+        click("button.overflow-menu")
+        click("button.overflow.new-page")
     }
 
     private fun assertInputKept(expected: Rect) {

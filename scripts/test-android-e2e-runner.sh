@@ -21,7 +21,7 @@ grep -Fq 'file: "android-graph-picker-settings.yaml"' "$repo_root/tests/e2e/andr
   || die "Android connection flow did not cover graph-picker Settings"
 grep -Fq 'file: "android-graph-picker-open.yaml"' "$repo_root/tests/e2e/android-staging-connect.yaml" \
   || die "Android connection flow did not verify graph download and open"
-grep -Fq 'id: "button.composer.expand"' "$repo_root/tests/e2e/android-graph-picker-open.yaml" \
+grep -Fq 'id: "container.bottom.bar"' "$repo_root/tests/e2e/android-graph-picker-open.yaml" \
   || die "Android graph-picker open flow did not verify the downloaded graph"
 grep -Fq "tests/e2e/android-signed-out.yaml" <<<"$list_output" \
   || die "Android E2E runner did not list the signed-out flow"

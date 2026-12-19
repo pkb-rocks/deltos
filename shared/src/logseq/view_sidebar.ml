@@ -130,11 +130,18 @@ let native_graph_switch ?grow ?(min_height = 44) ?(foreground = "foreground") mo
       [context_menu ~accessibility_identifier:"menu.graph-switch"
          (sidebar_graph_menu_items keyed_context_menu_item sidebar_graph_context_item model_source send)])
 
+let android_sidebar_graph_label_width (current : Model.logseq_model) =
+  let drawer_width =
+    if current.viewport_width <= 0 then 280
+    else if current.viewport_width >= 600 then
+      min 320 (max 240 (current.viewport_width - 360))
+    else
+      min 320 (current.viewport_width * 4 / 5)
+  in
+  max 100 (min 240 (drawer_width - 72))
+
 let android_graph_switch model_source send : t =
-  let label_width = Signal.map (fun (current : Model.logseq_model) ->
-    (* Leave space for the header actions, margins, and chevron. *)
-    if current.viewport_width > 0 then max 24 (min 280 (current.viewport_width - 236))
-    else 160) model_source in
+  let label_width = Signal.map android_sidebar_graph_label_width model_source in
   custom (fun context parent ->
     let node = Lui_ui.extension context "centered-popover" in
     attach context parent node;
@@ -143,7 +150,7 @@ let android_graph_switch model_source send : t =
       | _ -> ());
     mount_children context node
     [View_base.with_label_signal (graph_switch_label model_source)
-       (button ~variant:`ghost ~min_height:44 ~padding_horizontal:8 ~foreground:"muted-foreground"
+       (button ~variant:`ghost ~min_height:44 ~padding_horizontal:8 ~foreground:"foreground"
           ~text:""
           ~disabled_signal:(Signal.map View_base.outliner_selection_active_ model_source)
           ~accessibility_identifier:"button.graph-switch" ~on_press:(press send Model.OpenGraphMenu)
@@ -152,17 +159,13 @@ let android_graph_switch model_source send : t =
                 ~value:
                   (reactive
                      (fun (current : Model.logseq_model) ->
-                       let width =
-                         if current.viewport_width > 0
-                         then max 24 (min 280 (current.viewport_width - 236))
-                         else 160
-                       in
+                       let width = android_sidebar_graph_label_width current in
                        View_base.ellipsize_middle
                          (View_base.graph_label current)
                          (max 10 (width / 11)))
                      model_source)
                 ~style_class:"headline navigation-title"
-                ~foreground:"muted-foreground" ~white_space:`nowrap ~text_overflow:`ellipsis
+                ~foreground:"foreground" ~white_space:`nowrap ~text_overflow:`ellipsis
                 ~accessibility_identifier:"title.main" []);
            icon ~name:(`app "chevron-down") ~width:16 ~height:16 ~foreground:"muted-foreground" []]);
      if_ ~test:(Signal.map View_base.model_graph_menu_open_ model_source)
@@ -216,7 +219,9 @@ let sidebar_view (context : Lui_ui.ui_context) model_source send ~settings : t =
   let android_sidebar = Lui_ui.platform context = AndroidOS && Lui_ui.host context = KotlinHost in
   let header =
     if native_sidebar then []
-    else if Lui_ui.host context = KotlinHost then [box ~height:8 []]
+    else if Lui_ui.host context = KotlinHost then
+      [row ~cross:`center ~gap:4 [android_graph_switch model_source send];
+       box ~height:4 []]
     else [box ~height:48 [];
           row ~cross:`center ~gap:4
             (native_graph_switch ~grow:1.0 model_source send :: Option.to_list settings);

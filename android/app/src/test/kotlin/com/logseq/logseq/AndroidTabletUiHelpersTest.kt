@@ -71,6 +71,13 @@ class AndroidTabletUiHelpersTest {
             val findMatches = filterShortcutHelpGroups(all, "find")
             assertTrue("Find shortcut must be discoverable in $language", findMatches.isNotEmpty())
 
+            val newPageMatches = filterShortcutHelpGroups(all, "new page")
+            assertTrue("New page shortcut must be discoverable in $language", newPageMatches.isNotEmpty())
+            assertTrue(
+                "New page shortcut must advertise N in $language",
+                newPageMatches.flatMap { it.items }.any { item -> item.keys.any { it.endsWith(" N") } },
+            )
+
             val zoomMatches = filterShortcutHelpGroups(all, "zoom")
             assertTrue("Zoom shortcuts must be discoverable in $language", zoomMatches.isNotEmpty())
 
@@ -88,6 +95,7 @@ class AndroidTabletUiHelpersTest {
         assertEquals(1, germanFind.size)
         assertEquals("navigation", germanFind.single().id)
         assertTrue(filterShortcutHelpGroups(german, "globale suche").isNotEmpty())
+        assertTrue(filterShortcutHelpGroups(german, "neue seite").isNotEmpty())
         assertTrue(filterShortcutHelpGroups(german, "verschieben").isNotEmpty())
         assertTrue(filterShortcutHelpGroups(german, "ausklappen").isNotEmpty())
         assertTrue(filterShortcutHelpGroups(german, "dokumentanfang").isNotEmpty())

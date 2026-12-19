@@ -35,5 +35,10 @@
     <string name="editor_typing_throttle_off">Off</string>
     <string name="editor_typing_throttle_ms">%1$d ms</string>
     <string name="editor_typing_throttle_hint">Groups rapid keystrokes into fewer screen redraws on e-paper. The first character appears immediately.</string>
+    <string name="editor_toolbar_section">Editor toolbar</string>
+    <string name="editor_toolbar_auto">Auto</string>
+    <string name="editor_toolbar_compact">Always compact</string>
+    <string name="editor_toolbar_full">Always full</string>
+    <string name="editor_toolbar_hint">Auto hides touch editing controls when a physical keyboard is connected.</string>
     <string name="editor_done">Done</string>
 </resources>

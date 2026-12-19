@@ -35,5 +35,10 @@
     <string name="editor_typing_throttle_off">关闭</string>
     <string name="editor_typing_throttle_ms">%1$d ms</string>
     <string name="editor_typing_throttle_hint">在电子纸屏幕上将快速连续输入合并为更少的屏幕重绘。第一个字符会立即显示。</string>
+    <string name="editor_toolbar_section">编辑工具栏</string>
+    <string name="editor_toolbar_auto">自动</string>
+    <string name="editor_toolbar_compact">始终精简</string>
+    <string name="editor_toolbar_full">始终完整</string>
+    <string name="editor_toolbar_hint">“自动”会在连接实体键盘时隐藏触控编辑按钮。</string>
     <string name="editor_done">完成</string>
 </resources>

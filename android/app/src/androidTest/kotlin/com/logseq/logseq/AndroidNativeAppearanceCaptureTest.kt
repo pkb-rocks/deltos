@@ -61,11 +61,14 @@ class AndroidNativeAppearanceCaptureTest {
         val dismiss = waitFor { n -> n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_DISMISS } }
         capture("drawer")
         check(dismiss.performAction(AccessibilityNodeInfo.ACTION_DISMISS))
-        val composerControl = waitFor {
-            it.viewIdResourceName == "button.composer.expand" || it.viewIdResourceName == "button.attachment"
+        waitFor {
+            it.viewIdResourceName == "button.overflow-menu" || it.viewIdResourceName == "button.attachment"
         }
-        val wasCollapsed = composerControl.viewIdResourceName == "button.composer.expand"
-        if (wasCollapsed) click("button.composer.expand")
+        val wasCollapsed = node { it.viewIdResourceName == "button.attachment" } == null
+        if (wasCollapsed) {
+            click("button.overflow-menu")
+            click("button.overflow.new-page")
+        }
         try {
             capture("composer")
             click("button.attachment")

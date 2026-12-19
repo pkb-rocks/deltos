@@ -6,7 +6,7 @@ appId: rocks.pkb.deltos
     timeout: 30000
 - tapOn: "Edit block E2E Outliner Fixture.*"
 - tapOn:
-    id: "button.outliner.editor.more"
+    id: "button.overflow-menu"
 - tapOn:
     id: "button.outliner.editor.audio"
 - assertVisible: "Audio recording"

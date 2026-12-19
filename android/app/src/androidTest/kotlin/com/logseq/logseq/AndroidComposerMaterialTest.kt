@@ -39,6 +39,7 @@ import com.logseq.logseq.runtime.logseqIconResolver
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
 import dev.lui.LuiBackend
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -74,7 +75,12 @@ class AndroidComposerMaterialTest {
                 Box(Modifier.fillMaxSize().background(Color.Red)) { backend.Content(root) }
             }
         }
-        if (expanded) ui.onNodeWithTag("button.composer.expand").performClick()
+        if (expanded) expandComposer()
+    }
+
+    private fun expandComposer() {
+        ui.onNodeWithTag("button.overflow-menu").performClick()
+        ui.onNodeWithTag("button.overflow.new-page").performClick()
     }
 
     @Test fun emptyInputHasTheNativeMaterialFieldHeight() {
@@ -118,14 +124,14 @@ class AndroidComposerMaterialTest {
         ui.onNodeWithTag("spacer.composer.controls").assertHasNoClickAction()
     }
 
-    @Test fun collapsedCaptureUsesACircleButtonBesideSearch() {
+    @Test fun collapsedCaptureOpensFromUnifiedOverflowBesideSearch() {
         composer(expanded = false)
         val search = ui.onNodeWithTag("button.search").getUnclippedBoundsInRoot()
-        val capture = ui.onNodeWithTag("button.composer.expand")
-        capture.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-            .assertTouchHeightIsEqualTo(50.dp).assertTouchWidthIsEqualTo(50.dp)
-        assertTrue("Capture shares the Search row", search.top == capture.getUnclippedBoundsInRoot().top)
-        capture.performClick()
+        val overflow = ui.onNodeWithTag("button.overflow-menu")
+        overflow.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        assertEquals("Overflow shares the Search row", search.top, overflow.getUnclippedBoundsInRoot().top)
+        ui.onNodeWithTag("button.composer.expand").assertDoesNotExist()
+        expandComposer()
         ui.onNodeWithTag("field.composer").assertIsDisplayed()
     }
 
@@ -137,7 +143,7 @@ class AndroidComposerMaterialTest {
         status.performClick()
         status.assertIsSelected()
         ui.onNodeWithTag("surface.composer.dismiss").performClick()
-        ui.onNodeWithTag("button.composer.expand").performClick()
+        expandComposer()
         ui.onNodeWithTag("field.composer").assertTextEquals(draft)
         status.performClick()
         status.assertIsNotSelected()

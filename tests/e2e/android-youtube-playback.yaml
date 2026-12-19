@@ -3,10 +3,12 @@ appId: rocks.pkb.deltos
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "button.overflow-menu"
     timeout: 30000
 - tapOn:
-    id: "button.composer.expand"
+    id: "button.overflow-menu"
+- tapOn:
+    id: "button.overflow.new-page"
 - tapOn:
     id: "field.composer"
 - inputText: "{{youtube dQw4w9WgXcQ}}"

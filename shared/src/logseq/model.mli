@@ -576,6 +576,7 @@ type logseq_model =
   ; recent_reactions : (string * string list) list
   ; pdf_workspace : string option
   ; asset_preview : asset_preview option
+  ; compact_editor_bar : bool
   }
 
 type logseq_action =
@@ -596,6 +597,7 @@ type logseq_action =
   | BeginSync
   | SyncSucceeded
   | SyncFailed of string
+  | SetCompactEditorBar of bool
   | OpenSearch
   | ChangeSearchQuery of string
   | LoadMoreSearchResults

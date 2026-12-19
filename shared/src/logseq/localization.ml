@@ -958,6 +958,7 @@ let dictionaries = [
     ("value", "Hodnota")
   ]);
   ("de", [
+    ("New page", "Neue Seite");
     ("Create new block", "Neuen Block erstellen");
     ("Line break", "Zeilenumbruch");
     ("Back", "Zurück");
@@ -5301,6 +5302,7 @@ let dictionaries = [
   ]);
   (* Simplified Chinese has one catalog. Locale ids such as zh-cn and zh-Hans resolve to zh-CN. *)
   ("zh-CN", [
+    ("New page", "新建页面");
     ("Background App Refresh", "后台 App 刷新");
     ("Background sync may be delayed. In Settings → General → Background App Refresh, turn on both Background App Refresh and Logseq.", "后台同步可能会延迟。请前往「设置 → 通用 → 后台 App 刷新」，确认总开关和 Logseq 的开关都已打开。");
     ("Low Power Mode pauses Background App Refresh. You can turn it off in Settings → Battery.", "低电量模式会暂停后台 App 刷新。你可以在「设置 → 电池」中关闭低电量模式。");
@@ -5832,6 +5834,7 @@ let dictionaries = [
     ("Report bug", "报告问题")
   ]);
   ("zh-hant", [
+    ("New page", "新建頁面");
     ("Background App Refresh", "背景 App 重新整理");
     ("Background sync may be delayed. In Settings → General → Background App Refresh, turn on both Background App Refresh and Logseq.", "背景同步可能會延遲。請前往「設定 → 一般 → 背景 App 重新整理」，確認總開關和 Logseq 的開關都已開啟。");
     ("Low Power Mode pauses Background App Refresh. You can turn it off in Settings → Battery.", "低耗電模式會暫停背景 App 重新整理。你可以在「設定 → 電池」中關閉低耗電模式。");

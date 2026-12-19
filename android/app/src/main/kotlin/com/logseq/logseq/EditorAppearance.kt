@@ -27,12 +27,22 @@ internal enum class TypingRedrawThrottle(val id: String, val intervalMs: Long) {
     }
 }
 
+internal enum class HardwareKeyboardBarMode(val id: String) {
+    Auto("auto"),
+    AlwaysCompact("compact"),
+    AlwaysFull("full");
+    companion object {
+        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: Auto
+    }
+}
+
 internal data class EditorAppearance(
     val sizePercent: Int = 100,
     val cursor: EditorCursorShape = EditorCursorShape.BoldLine,
     val blink: Boolean = false,
     val uiPercent: Int = 100,
     val typingRedrawThrottle: TypingRedrawThrottle = TypingRedrawThrottle.Off,
+    val hardwareKeyboardBarMode: HardwareKeyboardBarMode = HardwareKeyboardBarMode.Auto,
 ) {
     val scale: Float get() = sizePercent / 100f
     fun resized(change: Int) = copy(sizePercent = (sizePercent + change).coerceIn(70, 200))
@@ -40,14 +50,22 @@ internal data class EditorAppearance(
 
 internal val LocalEditorAppearance = staticCompositionLocalOf { EditorAppearance() }
 
-internal class EditorAppearancePreferences(context: Context) {
-    private val preferences = context.getSharedPreferences("deltos.editor-appearance", Context.MODE_PRIVATE)
+internal class EditorAppearancePreferences internal constructor(
+    private val preferences: android.content.SharedPreferences,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("deltos.editor-appearance", Context.MODE_PRIVATE),
+    )
+
     var value by mutableStateOf(EditorAppearance(
         sizePercent = preferences.getInt("sizePercent", 100).coerceIn(70, 200),
         cursor = EditorCursorShape.fromId(preferences.getString("cursor", null)),
         blink = preferences.getBoolean("blink", false),
         uiPercent = preferences.getInt("uiPercent", 100).coerceIn(80, 160),
         typingRedrawThrottle = TypingRedrawThrottle.fromId(preferences.getString("typingRedrawThrottle", null)),
+        hardwareKeyboardBarMode = HardwareKeyboardBarMode.fromId(
+            preferences.getString("hardwareKeyboardBarMode", null),
+        ),
     ))
         private set
 
@@ -59,11 +77,12 @@ internal class EditorAppearancePreferences(context: Context) {
             putString("cursor", value.cursor.id)
             putBoolean("blink", value.blink)
             putString("typingRedrawThrottle", value.typingRedrawThrottle.id)
+            putString("hardwareKeyboardBarMode", value.hardwareKeyboardBarMode.id)
         }
     }
 }
 
-internal enum class EditorShortcutAction { Increase, Decrease, Reset, OpenSettings, Find, Search, Help }
+internal enum class EditorShortcutAction { Increase, Decrease, Reset, OpenSettings, Find, Search, NewPage, Help }
 
 internal fun editorShortcutAction(event: KeyEvent): EditorShortcutAction? {
     if (event.action != KeyEvent.ACTION_DOWN) return null
@@ -78,6 +97,7 @@ internal fun editorShortcutAction(keyCode: Int, character: Int, ctrl: Boolean, a
     return when {
         keyCode == KeyEvent.KEYCODE_F -> EditorShortcutAction.Find
         keyCode == KeyEvent.KEYCODE_K -> EditorShortcutAction.Search
+        keyCode == KeyEvent.KEYCODE_N -> EditorShortcutAction.NewPage
         com.logseq.logseq.ui.isShortcutHelpKey(keyCode, character, ctrl, alt, meta) -> EditorShortcutAction.Help
         character == ','.code || (character == 0 && keyCode == KeyEvent.KEYCODE_COMMA) -> EditorShortcutAction.OpenSettings
         keyCode == KeyEvent.KEYCODE_NUMPAD_ADD || (character == 0 && keyCode == KeyEvent.KEYCODE_PLUS) || character == '+'.code || character == '='.code -> EditorShortcutAction.Increase

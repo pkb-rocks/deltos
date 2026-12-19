@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.logseq.logseq.EditorAppearance
 import com.logseq.logseq.EditorCursorShape
 import com.logseq.logseq.TypingRedrawThrottle
+import com.logseq.logseq.HardwareKeyboardBarMode
 import com.logseq.logseq.runtime.LogseqRuntime
 import kotlin.math.abs
 
@@ -343,6 +344,137 @@ internal fun EditorAppearanceDialog(
                 text = strings.typingThrottleHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
+            )
+        }
+
+        // 6. Hardware-keyboard editing bar mode (Auto / Always compact / Always full)
+        HardwareKeyboardBarModeSection(
+            selectedMode = value.hardwareKeyboardBarMode,
+            strings = strings,
+            onSelect = { onUpdate(value.copy(hardwareKeyboardBarMode = it)) },
+        )
+    }
+}
+
+@Composable
+private fun HardwareKeyboardBarModeSection(
+    selectedMode: HardwareKeyboardBarMode,
+    strings: EditorAppearanceStrings,
+    onSelect: (HardwareKeyboardBarMode) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DeltosDialogSectionHeader(title = strings.toolbarSection)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+        ) {
+            val singleRow = maxWidth >= 360.dp
+            if (singleRow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HardwareKeyboardBarMode.entries.forEach { mode ->
+                        HardwareKeyboardBarOptionCard(
+                            mode = mode,
+                            label = strings.hardwareKeyboardBarLabel(mode),
+                            selected = selectedMode == mode,
+                            onSelect = { onSelect(mode) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HardwareKeyboardBarMode.entries.forEach { mode ->
+                        HardwareKeyboardBarOptionCard(
+                            mode = mode,
+                            label = strings.hardwareKeyboardBarLabel(mode),
+                            selected = selectedMode == mode,
+                            onSelect = { onSelect(mode) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = strings.toolbarHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun HardwareKeyboardBarOptionCard(
+    mode: HardwareKeyboardBarMode,
+    label: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val cardShape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val border = when {
+        focused -> BorderStroke(2.dp, colors.primary)
+        selected -> BorderStroke(2.dp, colors.onSurface)
+        else -> BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.22f))
+    }
+    val background = when {
+        selected || focused -> colors.onSurface.copy(alpha = 0.06f)
+        else -> colors.surfaceContainerLowest
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = cardShape,
+        color = background,
+        contentColor = colors.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = border,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onSelect,
+                )
+                .testTag("option.hardware-keyboard-bar.${mode.id}")
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HighContrastRadioIndicator(selected = selected)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = colors.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
     }

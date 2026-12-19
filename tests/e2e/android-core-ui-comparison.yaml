@@ -2,11 +2,15 @@ appId: rocks.pkb.deltos
 ---
 - launchApp
 - extendedWaitUntil:
-    visible: "Journals"
+    visible:
+      id: "pane.journals"
     timeout: 30000
-# See android-runtime-contention-regression.yaml for the Android 16 driver bug.
+- extendedWaitUntil:
+    visible:
+      id: "button.sidebar"
+    timeout: 30000
 - tapOn:
-    point: "7%,8%"
+    id: "button.sidebar"
 - extendedWaitUntil:
     visible:
       id: "sidebar.navigation"
@@ -24,7 +28,8 @@ appId: rocks.pkb.deltos
     notVisible:
       id: "journals.loading"
     timeout: 30000
-- assertVisible: "Journals"
+- assertVisible:
+    id: "pane.journals"
 - takeScreenshot: "tests/e2e/screenshots/android-journals"
 - scrollUntilVisible:
     element:

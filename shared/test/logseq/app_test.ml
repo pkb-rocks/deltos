@@ -2444,9 +2444,9 @@ let kotlin_journal_calendar_uses_the_shared_native_presentation_effect () =
   send application (Model.SelectGraph "Work");
   flush application;
   let renderer = Lui_app.runtime application in
-  let more = descendant_with_identifier renderer (Lui_app.root_node application) "button.journals.more" in
+  let more = descendant_with_identifier renderer (Lui_app.root_node application) "button.overflow-menu" in
   let calendar = descendant_with_identifier renderer more "button.journal-calendar" in
-  check_eq ~msg:"Android journals expose the calendar in the overflow menu"
+  check_eq ~msg:"Android journals expose the calendar in the unified overflow menu"
     (node renderer calendar) (Some Lui_protocol.MenuItem);
   dispatch application (Lui_protocol.Press calendar);
   flush application;
@@ -5559,7 +5559,7 @@ let kotlin_composer_preserves_the_capture_contract () =
   in
   check_eq ~msg:"the Android capture row fills its dock slot like iOS"
     (property_float renderer placement Lui_protocol.GrowValue) 1.0;
-  let expand = descendant_with_identifier renderer placement "button.composer.expand" in
+  let expand = descendant_with_identifier renderer placement "button.overflow.new-page" in
   dispatch application (Lui_protocol.Press expand);
   flush application;
   let expanded_composer =
@@ -5671,15 +5671,14 @@ let kotlin_sidebar_uses_compact_material_drawer_metrics () =
   in
   let viewport = extension_node application "sidebar-scroll" in
   let content = descendant_with_identifier renderer sidebar "sidebar.content" in
-  let top_spacer = List.hd (children renderer content) in
+  let graph_switch = descendant_with_identifier renderer content "button.graph-switch" in
   check_eq ~msg:"Android places the sidebar destinations and page sections in one viewport"
     (children renderer viewport) [content];
   check_eq ~msg:"the Android drawer leaves meaningful content visible"
     (property_int renderer drawer Lui_protocol.WidthValue)
     320;
-  check_eq ~msg:"SafeArea already owns Android system-bar spacing"
-    (property_int renderer top_spacer Lui_protocol.HeightValue)
-    8
+  check ~msg:"Android places the graph switcher in the sidebar header"
+    (graph_switch <> -1)
 
 let composer_camera_preserves_draft () =
   let application = App.create (kotlin_backend ()) in
@@ -5689,7 +5688,7 @@ let composer_camera_preserves_draft () =
   flush application;
   let renderer = Lui_app.runtime application in
   let root = Lui_app.root_node application in
-  let capture = descendant_with_identifier renderer root "button.composer.expand" in
+  let capture = descendant_with_identifier renderer root "button.overflow.new-page" in
   dispatch application (Lui_protocol.Press capture);
   flush application;
   let camera = descendant_with_identifier renderer root "button.attachment.camera" in
@@ -6683,18 +6682,22 @@ let kotlin_navigation_and_search_own_composed_standard_children () =
   let navigation_content = List.nth navigation_children 0 in
   let navigation_chrome = List.nth navigation_children 1 in
   let search_content = List.nth search_children 0 in
-  let navigation_title =
-    descendant_with_identifier renderer navigation_content "title.main"
+  let drawer = application_shell_root renderer application in
+  let sidebar_title =
+    descendant_with_identifier renderer drawer "title.main"
   in
   let capture_row =
     descendant_with_identifier renderer navigation_chrome
       "row.bottom.capture"
   in
-  check_eq ~msg:"the composed Kotlin child uses iOS headline text"
-    (node renderer navigation_title)
+  check_eq ~msg:"Android removes the persistent 64 dp main header"
+    (descendant_with_identifier renderer navigation_content "header.main")
+    (-1);
+  check_eq ~msg:"the graph title lives in the Android sidebar header with headline text"
+    (node renderer sidebar_title)
     (Some Lui_protocol.Text);
-  check_eq ~msg:"the Kotlin navigation title maps to the iOS headline class"
-    (property_string renderer navigation_title Lui_protocol.StyleClass)
+  check_eq ~msg:"the Kotlin sidebar graph title uses the headline class"
+    (property_string renderer sidebar_title Lui_protocol.StyleClass)
     "headline navigation-title";
   check ~msg:"the composed Kotlin child owns the bottom controls"
     (descendant_with_identifier renderer navigation_chrome "button.search"
@@ -6710,16 +6713,12 @@ let kotlin_navigation_and_search_own_composed_standard_children () =
   flush application;
   let capture_row = descendant_with_identifier renderer navigation_chrome "row.bottom.capture" in
   let tabs = descendant_with_identifier renderer capture_row "group.bottom.tabs" in
-  let actions = descendant_with_identifier renderer capture_row "group.bottom.actions" in
-  let controls = children renderer actions in
   check_eq (List.length (children renderer tabs)) 3;
-  check_eq (List.length controls) 2;
-  check_eq (property_int renderer tabs Lui_protocol.WidthValue) 170;
-  check_eq (property_int renderer actions Lui_protocol.WidthValue) 108;
-  check_eq (property_string renderer (List.nth controls 1) Lui_protocol.InlineIconName) "app:capture-circle";
+  check (descendant_with_identifier renderer capture_row "button.search" <> -1);
+  check (descendant_with_identifier renderer capture_row "button.overflow-menu" <> -1);
   send application Model.ShowTasks;
   flush application;
-  let capture = descendant_with_identifier renderer navigation_chrome "button.composer.expand" in
+  let capture = descendant_with_identifier renderer navigation_chrome "button.overflow.new-page" in
   dispatch application (Lui_protocol.Press capture);
   flush application;
   check ((App.model application).selected_task_status <> None);
@@ -7783,7 +7782,7 @@ let journal_agenda_is_retained_across_navigation () =
     apply (Model.ApplyLocalGraphIds graph_ids);
     check_eq ~msg:"Home keeps task query rows out of the outliner" (find root "journal-task.work-overdue") (-1);
     tap root "tab.bottom.tasks";
-    check (find root "button.tasks.more" <> -1);
+    check (find root (if ios then "button.tasks.more" else "button.overflow-menu") <> -1);
     tap root "tasks.menu.ungrouped";
     check (not (App.model app).tasks_view.group_by_page);
     tap root "tasks.menu.group-page";
@@ -11008,11 +11007,13 @@ let kotlin_outliner_editor_toolbar_uses_a_material_bottom_surface () =
   check_eq ~msg:"line break follows the structural editor actions"
     (property_string renderer line_break Lui_protocol.AccessibilityIdentifier)
     "button.outliner.editor.lineBreak";
-  let more = descendant_with_identifier renderer toolbar
-    "button.outliner.editor.more" in
-  let menu = descendant_with_node_kind renderer more Lui_protocol.DropdownMenu in
-  check_eq ~msg:"the pinned overflow exposes media"
-    (List.length (children renderer menu)) 3;
+  let overflow = descendant_with_identifier renderer (Lui_app.root_node application) "button.overflow-menu" in
+  check ~msg:"the unified overflow exposes camera while editing"
+    (descendant_with_identifier renderer overflow "button.outliner.editor.camera" <> -1);
+  check ~msg:"the unified overflow exposes audio while editing"
+    (descendant_with_identifier renderer overflow "button.outliner.editor.audio" <> -1);
+  check ~msg:"the unified overflow exposes attachment while editing"
+    (descendant_with_identifier renderer overflow "button.outliner.editor.attachment" <> -1);
   let tag, page_reference = List.nth scrolling_buttons 3, List.nth scrolling_buttons 4 in
   check_eq ~msg:"page reference is directly after Tag in the editor"
     (List.map (fun button -> property_string renderer button Lui_protocol.AccessibilityIdentifier)
@@ -11249,13 +11250,9 @@ let kotlin_outliner_autocomplete_stacks_above_the_editor_toolbar () =
   flush application;
   let renderer = Lui_app.runtime application in
   let navigation = extension_node application "native-navigation-stack" in
-  let navigation_content = List.nth (children renderer navigation) 1 in
-  let editor_container =
-    descendant_with_identifier renderer navigation_content
-      "container.outliner.editor-chrome"
-  in
+  let bottom_chrome = List.nth (children renderer navigation) 1 in
   let autocomplete_bar =
-    descendant_with_identifier renderer editor_container
+    descendant_with_identifier renderer bottom_chrome
       "toolbar.outliner.autocomplete"
   in
   let autocomplete_column = autocomplete_bar in
@@ -11267,14 +11264,14 @@ let kotlin_outliner_autocomplete_stacks_above_the_editor_toolbar () =
     ~msg:
       "Kotlin lays autocomplete above the editor toolbar instead of \
        overlaying it"
-    (node renderer editor_container)
+    (node renderer bottom_chrome)
     (Some Lui_protocol.Column);
   check ~msg:"the native editor toolbar remains below autocomplete"
-    (descendant_with_identifier renderer editor_container
+    (descendant_with_identifier renderer bottom_chrome
        "toolbar.outliner.editor" <> -1);
   check
-    ~msg:"the autocomplete surface shares the visible vertical editor container"
-    (descendant_with_identifier renderer editor_container
+    ~msg:"the autocomplete surface shares the visible vertical bottom chrome container"
+    (descendant_with_identifier renderer bottom_chrome
        "toolbar.outliner.autocomplete"
     <> -1);
   check_eq
@@ -12185,8 +12182,8 @@ let local_only_mode_hides_cloud_auth_and_settings () =
            ];
        });
   flush application;
-  let more = descendant_with_identifier renderer root "button.journals.more" in
-  check ~msg:"journal overflow menu remains available" (more <> -1);
+  let more = descendant_with_identifier renderer root "button.overflow-menu" in
+  check ~msg:"unified overflow menu remains available" (more <> -1);
   check ~msg:"calendar action remains available"
     (descendant_with_identifier renderer more "button.journal-calendar" <> -1);
   check_eq ~msg:"sync indicator hidden in journal overflow menu"
@@ -12194,11 +12191,840 @@ let local_only_mode_hides_cloud_auth_and_settings () =
   check_eq ~msg:"sync connected indicator hidden in journal overflow menu"
     (descendant_with_identifier renderer more "sync.connected") (-1);
   check_eq ~msg:"sync indicator hidden in header"
-    (descendant_with_identifier renderer root "sync.disconnected") (-1)
+    (descendant_with_identifier renderer root "sync.disconnected") (-1);
+  check_eq ~msg:"notifications tab hidden in local-only mode"
+    (descendant_with_identifier renderer root "tab.bottom.notifications") (-1)
+
+let kotlin_minimal_epaper_bottom_bar_and_navigation () =
+  let application = App.create (kotlin_backend ()) in
+  let row = outline_row "block-a" "Note" in
+  let editing =
+    {
+      Model.editing_uuid = "block-a";
+      editing_is_task = None;
+      editing_title = "Note";
+      caret_utf16_offset = 4;
+    }
+  in
+  let synced_graph =
+    {
+      Model.id = "sync-1";
+      name = "Work";
+      is_encrypted = false;
+      is_ready = true;
+      is_local_only = false;
+      role = None;
+    }
+  in
+  let local_graph = { synced_graph with Model.id = "local-1"; name = "Local Notes"; is_local_only = true } in
+  start application;
+  send application (Model.ApplyAuthentication ("signedIn", None));
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "sync-1";
+         graph_name = Some "Work";
+         graphs = [ synced_graph; local_graph ];
+         outliner_rows = [ row ];
+         journal_outliner_rows = [ row ];
+       });
+  flush application;
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  let find id = descendant_with_identifier renderer root id in
+  check_eq ~msg:"no top main header on Journals" (find "header.main") (-1);
+  check ~msg:"persistent bottom bar is mounted" (find "container.bottom.bar" <> -1);
+  check ~msg:"graph switcher lives in Android sidebar"
+    (descendant_with_identifier renderer (find "sidebar.navigation") "button.graph-switch" <> -1);
+  check ~msg:"notifications tab visible when synced" (find "tab.bottom.notifications" <> -1);
+  (* Switch to local-only graph: notifications tab hides cleanly and tab strip stays consistent *)
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "local-1";
+         graph_name = Some "Local Notes";
+         graphs = [ synced_graph; local_graph ];
+         outliner_rows = [ row ];
+         journal_outliner_rows = [ row ];
+       });
+  flush application;
+  check_eq ~msg:"notifications tab hidden for local-only graph" (find "tab.bottom.notifications") (-1);
+  let tab_strip = extension_node application "bottom-tab-strip" in
+  let items_json =
+    match extension_property application tab_strip "items" with
+    | Some (Lui_protocol.StringValue s) -> Yojson.Safe.from_string s
+    | _ -> fail "expected items JSON on bottom-tab-strip"
+  in
+  check_eq ~msg:"offline tab strip exposes only Home and Tasks"
+    (List.length (Yojson.Safe.Util.to_list items_json)) 2;
+  dispatch application
+    (Lui_protocol.ExtensionEvent
+       (tab_strip, "bottom-tab-strip", "select",
+        Lui_protocol.String_map.of_list [ "index", Lui_protocol.IntValue 1 ]));
+  flush application;
+  check_eq ~msg:"selecting index 1 opens Tasks when Notifications is hidden"
+    (App.model application).destination Model.TasksDestination;
+  check_eq ~msg:"no top main header on Tasks" (find "header.main") (-1);
+  (* Flashcards exposes its deck header without restoring header.main *)
+  send application Model.ShowFlashcards;
+  flush application;
+  check_eq ~msg:"no top main header on Flashcards" (find "header.main") (-1);
+  check ~msg:"Flashcards deck controls remain reachable" (find "header.flashcards" <> -1);
+  check ~msg:"Flashcards deck menu reachable" (find "menu.flashcards.deck" <> -1);
+  check ~msg:"Flashcards add deck button reachable" (find "button.flashcards.deck.add" <> -1);
+  (* Return to Journals, enter editing: persistent bar stays and sidebar stays enabled *)
+  send application Model.ShowJournals;
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "local-1";
+         graph_name = Some "Local Notes";
+         graphs = [ synced_graph; local_graph ];
+         outliner_rows = [ row ];
+         journal_outliner_rows = [ row ];
+         projection_outliner_editing = Some editing;
+       });
+  flush application;
+  check ~msg:"persistent bottom bar stays mounted during editing" (find "container.bottom.bar" <> -1);
+  let sidebar_btn = find "button.sidebar" in
+  check ~msg:"Android sidebar button stays mounted during editing" (sidebar_btn <> -1);
+  check ~msg:"Android sidebar button stays enabled during editing"
+    (property_bool renderer sidebar_btn Lui_protocol.Enabled);
+  (* Pushed subpage puts Back on the left of the bottom bar and keeps title in content *)
+  let route = node_projection "sub-1" "sub-1" "Subpage Title" [] [ row ] in
+  send application (Model.RequestAppNode "sub-1");
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "local-1";
+         graph_name = Some "Local Notes";
+         graphs = [ synced_graph; local_graph ];
+         node_routes = [ route ];
+       });
+  flush application;
+  check_eq ~msg:"no top main header on subpages" (find "header.main") (-1);
+  check ~msg:"Back button sits inside the persistent bottom bar on subpages"
+    (descendant_with_identifier renderer (find "container.bottom.bar") "button.navigation.back" <> -1);
+  check ~msg:"subpage displays its title in content" (find "title.node" <> -1)
+
+let kotlin_compact_vs_full_editor_bar_and_unified_overflow () =
+  let application = App.create (kotlin_backend ()) in
+  let plain_row = outline_row "plain-1" "Plain note" in
+  let task_row =
+    { (outline_row "task-1" "Ship UI") with Model.row_metadata_json = {|{"isTask":true}|} }
+  in
+  let editing_plain =
+    { Model.editing_uuid = "plain-1"; editing_is_task = Some false; editing_title = "Plain note"; caret_utf16_offset = 10 }
+  in
+  let editing_task =
+    { Model.editing_uuid = "task-1"; editing_is_task = Some true; editing_title = "Ship UI"; caret_utf16_offset = 7 }
+  in
+  start application;
+  send application (Model.SelectGraph "Work");
+  send application (Model.SetCompactEditorBar true);
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row; task_row ];
+         journal_outliner_rows = [ plain_row; task_row ];
+         projection_outliner_editing = Some editing_plain;
+       });
+  flush application;
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  let find id = descendant_with_identifier renderer root id in
+  check_eq ~msg:"plain blocks omit compact task toolbar in compact mode"
+    (find "toolbar.outliner.editor.compact") (-1);
+  check_eq ~msg:"plain blocks omit above-bar chrome strip in compact mode"
+    (find "container.outliner.editor-chrome") (-1);
+  check_eq ~msg:"full touch editor toolbar is omitted in compact mode"
+    (find "toolbar.outliner.editor") (-1);
+  List.iter
+    (fun id ->
+       check_eq ~msg:("compact mode omits " ^ id) (find id) (-1))
+    [
+      "button.outliner.editor.outdent";
+      "button.outliner.editor.indent";
+      "button.outliner.editor.moveUp";
+      "button.outliner.editor.moveDown";
+      "button.outliner.editor.lineBreak";
+      "button.outliner.editor.hideKeyboard";
+      "button.outliner.editor.tag";
+      "button.outliner.editor.pageReference";
+      "button.outliner.editor.scheduled";
+      "button.outliner.editor.deadline";
+    ];
+  (* Task block in compact mode shows ONLY Scheduled and Deadline *)
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row; task_row ];
+         journal_outliner_rows = [ plain_row; task_row ];
+         projection_outliner_editing = Some editing_task;
+       });
+  flush application;
+  let compact_bar = find "toolbar.outliner.editor.compact" in
+  check ~msg:"compact mode shows Scheduled for tasks"
+    (descendant_with_identifier renderer compact_bar "button.outliner.editor.scheduled" <> -1);
+  check ~msg:"compact mode shows Deadline for tasks"
+    (descendant_with_identifier renderer compact_bar "button.outliner.editor.deadline" <> -1);
+  check_eq ~msg:"compact mode still omits touch buttons for tasks"
+    (find "button.outliner.editor.outdent") (-1);
+  (* Unified overflow has localized New page + editing attachments *)
+  let overflow = find "button.overflow-menu" in
+  let new_page = descendant_with_identifier renderer overflow "button.overflow.new-page" in
+  check_eq ~msg:"English New page label" (property_string renderer new_page Lui_protocol.TextValue) "New page";
+  check ~msg:"editing attachments present while editing"
+    (descendant_with_identifier renderer overflow "button.outliner.editor.camera" <> -1);
+  send application (Model.ChooseSettingsLanguage "de");
+  flush application;
+  check_eq ~msg:"German Neue Seite label"
+    (property_string renderer (find "button.overflow.new-page") Lui_protocol.TextValue) "Neue Seite";
+  send application (Model.ChooseSettingsLanguage "zh-CN");
+  flush application;
+  check_eq ~msg:"Chinese New page label"
+    (property_string renderer (find "button.overflow.new-page") Lui_protocol.TextValue) "新建页面";
+  (* Full touch mode: narrow (<600) mounts second row above persistent bar, wide (>=600) mounts inline *)
+  send application (Model.SetCompactEditorBar false);
+  send application (Model.ApplyViewportWidth 390);
+  flush application;
+  check ~msg:"narrow touch mode mounts full editor bar above persistent bar"
+    (descendant_with_identifier renderer (find "container.outliner.editor-chrome") "toolbar.outliner.editor" <> -1);
+  check_eq ~msg:"narrow touch mode does not inline full editor inside persistent bar"
+    (descendant_with_identifier renderer (find "container.bottom.bar") "toolbar.outliner.editor") (-1);
+  send application (Model.ApplyViewportWidth 768);
+  flush application;
+  check ~msg:"wide touch mode inlines full editor controls inside persistent bar"
+    (descendant_with_identifier renderer (find "container.bottom.bar") "toolbar.outliner.editor" <> -1);
+  check_eq ~msg:"wide touch mode omits duplicate second editor row"
+    (find "container.outliner.editor-chrome") (-1);
+  (* Multi-block selection mounts selection toolbar + Done alongside persistent bottom bar *)
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row; task_row ];
+         journal_outliner_rows = [ plain_row; task_row ];
+         projection_outliner_selected_block_ids = [ "plain-1" ];
+       });
+  flush application;
+  check ~msg:"selection toolbar visible in bottom chrome" (find "toolbar.outliner.selection" <> -1);
+  check ~msg:"selection Done button visible without top header" (find "button.outliner.selection.done" <> -1);
+  check ~msg:"persistent bottom bar stays mounted during selection" (find "container.bottom.bar" <> -1);
+  let selection_row = find "row.outliner.selection-chrome" in
+  check ~msg:"selection chrome row mounts" (selection_row <> -1);
+  let row_children = children renderer selection_row in
+  check_eq ~msg:"selection chrome has toolbar wrapper + Done" (List.length row_children) 2;
+  let wrapper = List.nth row_children 0 in
+  let done_btn = List.nth row_children 1 in
+  check ~msg:"selection wrapper hosts selection toolbar"
+    (descendant_with_identifier renderer wrapper "surface.outliner.selection-toolbar" <> -1);
+  check_eq ~msg:"selection wrapper has grow=1.0 so Done keeps reserved width"
+    (property_float renderer wrapper Lui_protocol.GrowValue) 1.0;
+  check_eq ~msg:"selection trailing sibling is Done button"
+    (property_string renderer done_btn Lui_protocol.AccessibilityIdentifier)
+    "button.outliner.selection.done";
+  check_eq ~msg:"selection Done button stays unweighted"
+    (property_float renderer done_btn Lui_protocol.GrowValue) (-1.0);
+  check_eq ~msg:"selection Done button reserves 44dp width"
+    (property_int renderer done_btn Lui_protocol.WidthValue) 44
+
+let open_search_cancels_active_outliner_editing () =
+  let editing =
+    { Model.editing_uuid = "block-1"; editing_is_task = None; editing_title = "Draft"; caret_utf16_offset = 5 }
+  in
+  let autocomplete =
+    { Model.autocomplete_kind = Model.TagAutocomplete; autocomplete_query = "t" }
+  in
+  let model =
+    {
+      (Model.initial ()) with
+      outliner_editing = Some editing;
+      outliner_autocomplete = Some autocomplete;
+    }
+  in
+  let opened = Model.update model Model.OpenSearch in
+  check ~msg:"OpenSearch opens search" opened.search_open;
+  check ~msg:"OpenSearch clears outliner_editing" (opened.outliner_editing = None);
+  check ~msg:"OpenSearch clears outliner_autocomplete" (opened.outliner_autocomplete = None);
+  check ~msg:"OpenSearch enqueues CancelOutlinerEditingEffect"
+    (List.exists (function Model.CancelOutlinerEditingEffect _ -> true | _ -> false) opened.pending_effects)
+
+let kotlin_search_result_page_overflow_exposes_editor_attachments () =
+  List.iter (fun compact ->
+    let mode_label = if compact then "compact" else "touch" in
+    let application = App.create (kotlin_backend ()) in
+    let projection ~route_open editing_kind =
+      let state =
+        match editing_kind with
+        | `None -> ""
+        | `Plain ->
+          {|,"outlinerState":{"editing":{"uuid":"plain-1","isTask":false,"title":"Plain note","caretUTF16Offset":10}}|}
+        | `Task ->
+          {|,"outlinerState":{"editing":{"uuid":"task-1","isTask":true,"title":"Ship UI","caretUTF16Offset":7}}|}
+      in
+      let routes =
+        if not route_open then ""
+        else
+          Printf.sprintf
+            {|,"nodeRoutes":[{"uuid":"page-1","page":{"uuid":"page-1","title":"Search Page"},"outlinerRows":[{"depth":0,"block":{"uuid":"plain-1","title":"Plain note","pageId":"page-1"}},{"depth":0,"block":{"uuid":"task-1","isTask":true,"title":"Ship UI","pageId":"page-1"}}]%s}]|}
+            state
+      in
+      let json =
+        Printf.sprintf
+          {|{"ok":true,"result":{"graphName":"Work","selectedGraphId":"work","searchQuery":"Search","searchResults":[{"uuid":"page-1","title":"Search Page","isPage":true}]%s}}|}
+          routes
+      in
+      match Response_snapshot.decode_response json with
+      | Ok p -> p
+      | Error e -> failwith e
+    in
+    start application;
+    send application (Model.ApplyAuthentication ("signedIn", None));
+    send application (Model.SetCompactEditorBar compact);
+    send application (Model.ApplyViewportWidth 390);
+    send application (Model.ApplyCoreSnapshot (projection ~route_open:false `None));
+    (* Open search from Tasks to ensure pushed search routes do not leak Tasks menu items *)
+    send application Model.ShowTasks;
+    send application Model.OpenSearch;
+    send application (Model.ChangeSearchQuery "Search");
+    send application (Model.ApplyCoreSnapshot (projection ~route_open:false `None));
+    flush application;
+    let renderer = Lui_app.runtime application in
+    let root = Lui_app.root_node application in
+    let search = extension_node application "native-search-presentation" in
+    check ~msg:(mode_label ^ " search screen rendered")
+      (descendant_with_identifier renderer search "screen.search" <> -1);
+    check_eq ~msg:(mode_label ^ " hides bottom bar on search root (depth 0)")
+      (descendant_with_identifier renderer root "container.bottom.bar") (-1);
+    send application (Model.RequestSearchNode "page-1");
+    send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Plain));
+    flush application;
+    check_eq ~msg:(mode_label ^ " search presentation mounts only content without top-bar chrome")
+      (List.length (children renderer search)) 1;
+    let bar = descendant_with_identifier renderer root "container.bottom.bar" in
+    check ~msg:(mode_label ^ " mounts persistent bottom bar on pushed search result page")
+      (bar <> -1);
+    check ~msg:(mode_label ^ " shows Back button inside persistent bottom bar")
+      (descendant_with_identifier renderer bar "button.navigation.back" <> -1);
+    check_eq ~msg:(mode_label ^ " hides Sidebar button on pushed search result page")
+      (descendant_with_identifier renderer bar "button.sidebar") (-1);
+    let overflow = descendant_with_identifier renderer bar "button.overflow-menu" in
+    check ~msg:(mode_label ^ " mounts unified overflow menu in persistent bottom bar")
+      (overflow <> -1);
+    check ~msg:(mode_label ^ " search overflow exposes New page")
+      (descendant_with_identifier renderer overflow "button.overflow.new-page" <> -1);
+    check ~msg:(mode_label ^ " search overflow exposes Sync status")
+      (descendant_with_identifier renderer overflow "sync.disconnected" <> -1
+       || descendant_with_identifier renderer overflow "sync.connected" <> -1);
+    check ~msg:(mode_label ^ " search overflow exposes page Delete")
+      (descendant_with_identifier renderer overflow "button.page.delete" <> -1);
+    check_eq ~msg:(mode_label ^ " search overflow omits journal calendar")
+      (descendant_with_identifier renderer overflow "button.journal-calendar") (-1);
+    check_eq ~msg:(mode_label ^ " search overflow omits Tasks filter options")
+      (descendant_with_identifier renderer overflow "tasks.menu.select") (-1);
+    List.iter
+      (fun id ->
+         check ~msg:(mode_label ^ " search overflow exposes " ^ id ^ " while editing")
+           (descendant_with_identifier renderer overflow id <> -1))
+      [
+        "button.outliner.editor.camera";
+        "button.outliner.editor.audio";
+        "button.outliner.editor.attachment";
+      ];
+    let camera = descendant_with_identifier renderer overflow "button.outliner.editor.camera" in
+    dispatch application (Lui_protocol.Press camera);
+    flush application;
+    check ~msg:(mode_label ^ " search overflow camera dispatches toolbar action")
+      (List.exists
+         (function Model.OutlinerToolbarEffect (_, "camera") -> true | _ -> false)
+         (App.model application).pending_effects);
+    if compact then begin
+      check_eq ~msg:"compact search page omits empty chrome strip for plain blocks"
+        (descendant_with_identifier renderer root "container.outliner.editor-chrome") (-1);
+      check_eq ~msg:"compact search page omits inline task controls for plain blocks"
+        (descendant_with_identifier renderer bar "toolbar.outliner.editor.compact") (-1)
+    end else
+      check ~msg:"touch search page mounts full editor toolbar above persistent bottom bar"
+        (descendant_with_identifier renderer (descendant_with_identifier renderer root "container.outliner.editor-chrome")
+           "toolbar.outliner.editor" <> -1);
+    send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Task));
+    flush application;
+    if compact then begin
+      let compact_bar = descendant_with_identifier renderer bar "toolbar.outliner.editor.compact" in
+      check ~msg:"compact search page mounts task controls inline inside bottom bar at 390dp"
+        (compact_bar <> -1);
+      check ~msg:"compact search page inline bar exposes Scheduled"
+        (descendant_with_identifier renderer compact_bar "button.outliner.editor.scheduled" <> -1);
+      check ~msg:"compact search page inline bar exposes Deadline"
+        (descendant_with_identifier renderer compact_bar "button.outliner.editor.deadline" <> -1);
+      check_eq ~msg:"compact search page at 390dp omits above-bar chrome strip"
+        (descendant_with_identifier renderer root "container.outliner.editor-chrome") (-1)
+    end;
+    send application (Model.ApplyCoreSnapshot (projection ~route_open:true `None));
+    flush application;
+    let overflow_idle = descendant_with_identifier renderer bar "button.overflow-menu" in
+    check ~msg:(mode_label ^ " search overflow remains mounted after editing ends")
+      (overflow_idle <> -1);
+    check ~msg:(mode_label ^ " idle search overflow keeps New page")
+      (descendant_with_identifier renderer overflow_idle "button.overflow.new-page" <> -1);
+    List.iter
+      (fun id ->
+         check_eq ~msg:(mode_label ^ " search overflow hides " ^ id ^ " after editing ends")
+           (descendant_with_identifier renderer overflow_idle id) (-1))
+      [
+        "button.outliner.editor.camera";
+        "button.outliner.editor.audio";
+        "button.outliner.editor.attachment";
+      ];
+    if not compact then begin
+      (* Bottom bar Back returns to search results (depth 0) *)
+      let back_btn = descendant_with_identifier renderer bar "button.navigation.back" in
+      dispatch application (Lui_protocol.Press back_btn);
+      flush application;
+      let m_back = App.model application in
+      check ~msg:"Back on pushed search page keeps search open" m_back.search_open;
+      check_eq ~msg:"Back on pushed search page pops route" m_back.search_navigation_path [];
+      check_eq ~msg:"depth 0 hides bottom bar again after Back"
+        (descendant_with_identifier renderer root "container.bottom.bar") (-1);
+      (* Bottom bar Search from a pushed search route returns to search results (depth 0) preserving query *)
+      send application (Model.RequestSearchNode "page-1");
+      send application (Model.ApplyCoreSnapshot (projection ~route_open:true `None));
+      flush application;
+      let search_btn = descendant_with_identifier renderer root "button.search" in
+      dispatch application (Lui_protocol.Press search_btn);
+      flush application;
+      let m_search = App.model application in
+      check ~msg:"Search button on pushed search page keeps search open" m_search.search_open;
+      check_eq ~msg:"Search button on pushed search page preserves query" m_search.search_query "Search";
+      check_eq ~msg:"Search button on pushed search page pops to search root"
+        m_search.search_navigation_path [];
+      (* Bottom bar Tasks tab closes active search even when Tasks was previously active *)
+      send application (Model.RequestSearchNode "page-1");
+      send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Plain));
+      flush application;
+      let strip = extension_node application "bottom-tab-strip" in
+      dispatch application
+        (Lui_protocol.ExtensionEvent
+           (strip, "bottom-tab-strip", "select",
+            Lui_protocol.String_map.of_list [ "index", Lui_protocol.IntValue 1 ]));
+      flush application;
+      let m_tasks = App.model application in
+      check ~msg:"tapping Tasks tab on pushed search page closes search" (not m_tasks.search_open);
+      check_eq ~msg:"tapping Tasks tab clears search path" m_tasks.search_navigation_path [];
+      check_eq ~msg:"tapping Tasks tab keeps TasksDestination" m_tasks.destination Model.TasksDestination;
+      check ~msg:"tapping Tasks tab enqueues CloseSearchNodeEffect"
+        (List.exists (function Model.CloseSearchNodeEffect (_, "page-1") -> true | _ -> false)
+           m_tasks.pending_effects);
+      (* Bottom bar Home tab closes pushed search route and cancels active editing *)
+      send application Model.OpenSearch;
+      send application (Model.RequestSearchNode "page-1");
+      send application (Model.ApplyCoreSnapshot (projection ~route_open:true `Plain));
+      flush application;
+      let home_btn = descendant_with_identifier renderer root "tab.bottom.home" in
+      dispatch application (Lui_protocol.Press home_btn);
+      flush application;
+      let m_home = App.model application in
+      check ~msg:"tapping Home tab on pushed search page closes search" (not m_home.search_open);
+      check_eq ~msg:"tapping Home tab clears search path" m_home.search_navigation_path [];
+      check_eq ~msg:"tapping Home tab cancels editing" m_home.outliner_editing None;
+      check_eq ~msg:"tapping Home tab navigates to JournalsDestination"
+        m_home.destination Model.JournalsDestination;
+      check ~msg:"tapping Home tab enqueues CancelOutlinerEditingEffect"
+        (List.exists (function Model.CancelOutlinerEditingEffect _ -> true | _ -> false)
+           m_home.pending_effects);
+      check ~msg:"tapping Home tab enqueues CloseSearchNodeEffect"
+        (List.exists (function Model.CloseSearchNodeEffect (_, "page-1") -> true | _ -> false)
+           m_home.pending_effects)
+    end
+  ) [ false; true ]
+
+let expand_composer_closes_active_search_and_shows_composer () =
+  let application = App.create (kotlin_backend ()) in
+  let projection ~route_open editing =
+    let state =
+      if editing then
+        {|,"outlinerState":{"editing":{"uuid":"child-1","isTask":false,"title":"Draft note","caretUTF16Offset":10}}|}
+      else ""
+    in
+    let routes =
+      if not route_open then ""
+      else
+        Printf.sprintf
+          {|,"nodeRoutes":[{"uuid":"page-1","page":{"uuid":"page-1","title":"Search Page"},"outlinerRows":[{"depth":0,"block":{"uuid":"child-1","title":"Draft note","pageId":"page-1"}}]%s}]|}
+          state
+    in
+    let json =
+      Printf.sprintf
+        {|{"ok":true,"result":{"graphName":"Work","selectedGraphId":"work","searchQuery":"Draft","searchResults":[{"uuid":"page-1","title":"Search Page","isPage":true}]%s}}|}
+        routes
+    in
+    match Response_snapshot.decode_response json with
+    | Ok p -> p
+    | Error e -> failwith e
+  in
+  start application;
+  send application (Model.ApplyAuthentication ("signedIn", None));
+  send application (Model.ApplyCoreSnapshot (projection ~route_open:false false));
+  (* Case A: Ctrl/Cmd+N from global search root *)
+  send application Model.OpenSearch;
+  send application (Model.ChangeSearchQuery "Draft");
+  flush application;
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  let find id = descendant_with_identifier renderer root id in
+  check_eq ~msg:"bottom chrome suppresses bar while global search is open"
+    (find "container.bottom.bar") (-1);
+  send application Model.ExpandComposer;
+  flush application;
+  let m1 = App.model application in
+  check ~msg:"ExpandComposer from search root closes search" (not m1.search_open);
+  check_eq ~msg:"ExpandComposer from search root clears search navigation path"
+    m1.search_navigation_path [];
+  check ~msg:"ExpandComposer from search root expands composer" m1.composer_expanded;
+  check ~msg:"composer placement mounts immediately from search root"
+    (find "row.composer.placement" <> -1);
+  (* Case B: Ctrl/Cmd+N from pushed search result page while editing *)
+  send application Model.DismissComposer;
+  send application Model.OpenSearch;
+  send application (Model.ChangeSearchQuery "Draft");
+  send application (Model.ApplyCoreSnapshot (projection ~route_open:false false));
+  flush application;
+  let search = extension_node application "native-search-presentation" in
+  check ~msg:"global search screen rendered before pushing route"
+    (descendant_with_identifier renderer search "screen.search" <> -1);
+  send application (Model.RequestSearchNode "page-1");
+  send application (Model.ApplyCoreSnapshot (projection ~route_open:true true));
+  flush application;
+  check_eq ~msg:"pushed search route active before shortcut"
+    (App.model application).search_navigation_path [ Model.NodeRoute "page-1" ];
+  check ~msg:"pushed search result page enters editing before shortcut"
+    ((App.model application).outliner_editing <> None);
+  send application Model.ExpandComposer;
+  flush application;
+  let m2 = App.model application in
+  check ~msg:"ExpandComposer from pushed search page closes search" (not m2.search_open);
+  check_eq ~msg:"ExpandComposer from pushed search page clears search path"
+    m2.search_navigation_path [];
+  check_eq ~msg:"ExpandComposer from pushed search page cancels outliner editing"
+    m2.outliner_editing None;
+  check ~msg:"ExpandComposer enqueues CloseSearchNodeEffect for pushed search route"
+    (List.exists (function Model.CloseSearchNodeEffect (_, "page-1") -> true | _ -> false)
+       m2.pending_effects);
+  check ~msg:"ExpandComposer enqueues CancelOutlinerEditingEffect"
+    (List.exists (function Model.CancelOutlinerEditingEffect _ -> true | _ -> false)
+       m2.pending_effects);
+  check ~msg:"ExpandComposer from pushed search page expands composer" m2.composer_expanded;
+  check ~msg:"composer placement mounts from pushed search result page"
+    (find "row.composer.placement" <> -1)
+
+let kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsively () =
+  let application = App.create (kotlin_backend ()) in
+  let plain_row = outline_row "plain-1" "Plain note" in
+  let task_row =
+    { (outline_row "task-1" "Ship UI") with Model.row_metadata_json = {|{"isTask":true}|} }
+  in
+  let editing_plain =
+    { Model.editing_uuid = "plain-1"; editing_is_task = Some false; editing_title = "Plain note"; caret_utf16_offset = 10 }
+  in
+  let editing_task =
+    { Model.editing_uuid = "task-1"; editing_is_task = Some true; editing_title = "Ship UI"; caret_utf16_offset = 7 }
+  in
+  let synced_graph =
+    {
+      Model.id = "sync-1";
+      name = "Work";
+      is_encrypted = false;
+      is_ready = true;
+      is_local_only = false;
+      role = None;
+    }
+  in
+  let local_graph = { synced_graph with Model.id = "local-1"; name = "Local Notes"; is_local_only = true } in
+  let apply_editing graph_id editing =
+    send application
+      (Model.ApplyCoreSnapshot
+         {
+           (empty_core_projection ()) with
+           selected_graph_id = Some graph_id;
+           graph_name = Some (if graph_id = "sync-1" then "Work" else "Local Notes");
+           graphs = [ synced_graph; local_graph ];
+           outliner_rows = [ plain_row; task_row ];
+           journal_outliner_rows = [ plain_row; task_row ];
+           projection_outliner_editing = Some editing;
+         })
+  in
+  start application;
+  send application (Model.ApplyAuthentication ("signedIn", None));
+  send application (Model.SetCompactEditorBar true);
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  let find id = descendant_with_identifier renderer root id in
+  let check_task_layout ~msg ~effective_width ~expect_stacked ~expect_inline ~expected_tab_width ~tab_count =
+    let bottom_bar = find "container.bottom.bar" in
+    let capture_row = descendant_with_identifier renderer bottom_bar "row.bottom.capture" in
+    let tabs_row = descendant_with_identifier renderer bottom_bar "row.bottom.tabs" in
+    let tabs_group = descendant_with_identifier renderer bottom_bar "group.bottom.tabs" in
+    let strip_width = property_int renderer tabs_group Lui_protocol.WidthValue in
+    check_eq ~msg:(msg ^ " tab strip width") strip_width (tab_count * expected_tab_width + 4);
+    if expect_stacked then begin
+      check ~msg:(msg ^ " stacks tabs into row.bottom.tabs") (tabs_row <> -1);
+      check ~msg:(msg ^ " places group.bottom.tabs inside row.bottom.tabs")
+        (descendant_with_identifier renderer tabs_row "group.bottom.tabs" <> -1);
+      check_eq ~msg:(msg ^ " removes group.bottom.tabs from row.bottom.capture")
+        (descendant_with_identifier renderer capture_row "group.bottom.tabs") (-1);
+      check ~msg:(msg ^ " stacked tabs fit within effective width")
+        (strip_width + 16 <= effective_width);
+      check ~msg:(msg ^ " stacked capture row fits sidebar/search/overflow within effective width")
+        (16 + 12 + 44 * 3 <= effective_width);
+      check ~msg:(msg ^ " stacked capture row keeps sidebar button")
+        (descendant_with_identifier renderer capture_row "button.sidebar" <> -1);
+      check ~msg:(msg ^ " stacked capture row keeps search button")
+        (descendant_with_identifier renderer capture_row "button.search" <> -1);
+      check ~msg:(msg ^ " stacked capture row keeps overflow menu")
+        (descendant_with_identifier renderer capture_row "button.overflow-menu" <> -1)
+    end else begin
+      check_eq ~msg:(msg ^ " uses single-row bottom bar without row.bottom.tabs") tabs_row (-1);
+      check ~msg:(msg ^ " keeps group.bottom.tabs inside row.bottom.capture")
+        (descendant_with_identifier renderer capture_row "group.bottom.tabs" <> -1)
+    end;
+    if expect_inline then begin
+      check ~msg:(msg ^ " renders compact controls inline in bottom bar")
+        (descendant_with_identifier renderer bottom_bar "toolbar.outliner.editor.compact" <> -1);
+      check_eq ~msg:(msg ^ " omits above-bar chrome strip when inline fits")
+        (find "container.outliner.editor-chrome") (-1);
+      check ~msg:(msg ^ " reserves >= 90dp for compact date controls")
+        (effective_width - 164 - strip_width >= 90)
+    end else begin
+      check_eq ~msg:(msg ^ " omits inline compact controls when space is tight")
+        (descendant_with_identifier renderer bottom_bar "toolbar.outliner.editor.compact") (-1);
+      let chrome = find "container.outliner.editor-chrome" in
+      check ~msg:(msg ^ " falls back to above-bar chrome strip") (chrome <> -1);
+      check ~msg:(msg ^ " above-bar strip shows Scheduled")
+        (descendant_with_identifier renderer chrome "button.outliner.editor.scheduled" <> -1);
+      check ~msg:(msg ^ " above-bar strip shows Deadline")
+        (descendant_with_identifier renderer chrome "button.outliner.editor.deadline" <> -1);
+      if not expect_stacked then
+        check ~msg:(msg ^ " outer bar + tabs fit within effective width")
+          (164 + strip_width <= effective_width)
+    end
+  in
+  (* Non-task block at narrow widths must not mount an empty above-bar strip *)
+  send application (Model.ApplyViewportWidth 320);
+  apply_editing "sync-1" editing_plain;
+  flush application;
+  check_eq ~msg:"non-task block at 320dp omits empty above-bar chrome strip"
+    (find "container.outliner.editor-chrome") (-1);
+  send application (Model.ApplyViewportWidth 360);
+  flush application;
+  check_eq ~msg:"non-task block at 360dp omits empty above-bar chrome strip"
+    (find "container.outliner.editor-chrome") (-1);
+  (* Synced graph (3 tabs including Notifications) with task block *)
+  apply_editing "sync-1" editing_task;
+  List.iter
+    (fun (width, expect_stacked, expect_inline, expected_tab_width, label) ->
+       send application (Model.ApplyViewportWidth width);
+       flush application;
+       check_task_layout ~msg:("synced " ^ label) ~effective_width:width
+         ~expect_stacked ~expect_inline ~expected_tab_width ~tab_count:3)
+    [
+      (320, false, false, 48, "320dp");
+      (360, false, false, 48, "360dp");
+      (390, false, true, 44, "390dp");
+      (412, false, true, 48, "412dp");
+      (312, false, false, 48, "scaled-312dp");
+      (288, false, false, 40, "boundary-288dp");
+      (278, true, false, 48, "scaled-278dp");
+      (257, true, false, 48, "412dp-at-160pct-257dp");
+      (243, true, false, 48, "390dp-at-160pct-243dp");
+      (225, true, false, 48, "360dp-at-160pct-225dp");
+      (200, true, false, 48, "320dp-at-160pct-200dp");
+    ];
+  (* 600dp and 680dp with docked sidebar open leave 360dp effective pane width -> single-row fallback for 3 tabs *)
+  send application (Model.ApplyViewportWidth 600);
+  send application Model.OpenSidebar;
+  apply_editing "sync-1" editing_task;
+  flush application;
+  check_task_layout ~msg:"600dp docked sidebar" ~effective_width:360
+    ~expect_stacked:false ~expect_inline:false ~expected_tab_width:48 ~tab_count:3;
+  send application (Model.ApplyViewportWidth 680);
+  flush application;
+  check_task_layout ~msg:"680dp docked sidebar" ~effective_width:360
+    ~expect_stacked:false ~expect_inline:false ~expected_tab_width:48 ~tab_count:3;
+  send application Model.CloseSidebar;
+  flush application;
+  check_task_layout ~msg:"680dp sidebar closed" ~effective_width:680
+    ~expect_stacked:false ~expect_inline:true ~expected_tab_width:48 ~tab_count:3;
+  (* Local-only graph (2 tabs): 320/257dp single-row, <=243dp stacked, 360dp inline *)
+  apply_editing "local-1" editing_task;
+  List.iter
+    (fun (width, expect_stacked, expect_inline, expected_tab_width, label) ->
+       send application (Model.ApplyViewportWidth width);
+       flush application;
+       check_task_layout ~msg:("local " ^ label) ~effective_width:width
+         ~expect_stacked ~expect_inline ~expected_tab_width ~tab_count:2)
+    [
+      (360, false, true, 48, "360dp");
+      (320, false, false, 48, "320dp");
+      (257, false, false, 44, "412dp-at-160pct-257dp");
+      (243, true, false, 48, "390dp-at-160pct-243dp");
+      (200, true, false, 48, "320dp-at-160pct-200dp");
+    ]
+
+let kotlin_new_page_exits_selection_mode_and_shows_composer () =
+  let application = App.create (kotlin_backend ()) in
+  let plain_row = outline_row "plain-1" "Plain note" in
+  let child_row = outline_row "child-1" "Child note" in
+  let unselect_count m =
+    List.length
+      (List.filter
+         (function Model.OutlinerToolbarEffect (_, "unselect") -> true | _ -> false)
+         m.Model.pending_effects)
+  in
+  start application;
+  send application (Model.ApplyAuthentication ("signedIn", None));
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row ];
+         journal_outliner_rows = [ plain_row ];
+       });
+  send application Model.ShowTasks;
+  flush application;
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  let find id = descendant_with_identifier renderer root id in
+  (* Path 1: Tasks -> Overflow -> Select -> Overflow -> New page *)
+  let overflow_tasks = find "button.overflow-menu" in
+  check ~msg:"Tasks overflow menu mounted" (overflow_tasks <> -1);
+  let select_item = descendant_with_identifier renderer overflow_tasks "tasks.menu.select" in
+  check ~msg:"Tasks overflow exposes Select" (select_item <> -1);
+  dispatch application (Lui_protocol.Press select_item);
+  flush application;
+  check ~msg:"Select enters tasks_selection_mode" (App.model application).tasks_selection_mode;
+  check ~msg:"Tasks selection mounts selection chrome" (find "row.outliner.selection-chrome" <> -1);
+  check_eq ~msg:"Composer stays hidden while Tasks selection is active" (find "field.composer") (-1);
+  let overflow_tasks_sel = find "button.overflow-menu" in
+  let new_page_tasks = descendant_with_identifier renderer overflow_tasks_sel "button.overflow.new-page" in
+  check ~msg:"New page remains reachable during Tasks selection" (new_page_tasks <> -1);
+  dispatch application (Lui_protocol.Press new_page_tasks);
+  flush application;
+  check ~msg:"New page clears tasks_selection_mode" (not (App.model application).tasks_selection_mode);
+  check ~msg:"New page expands composer after Tasks selection" (App.model application).composer_expanded;
+  check_eq ~msg:"New page hides selection chrome after Tasks selection"
+    (find "row.outliner.selection-chrome") (-1);
+  check ~msg:"New page mounts composer placement after Tasks selection"
+    (find "row.composer.placement" <> -1);
+  check ~msg:"New page mounts field.composer after Tasks selection"
+    (find "field.composer" <> -1);
+  (* Path 2: Outliner block selection -> Overflow -> New page *)
+  send application Model.DismissComposer;
+  send application Model.ShowJournals;
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         outliner_rows = [ plain_row ];
+         journal_outliner_rows = [ plain_row ];
+         projection_outliner_selected_block_ids = [ "plain-1" ];
+         projection_outliner_selected_task_block_ids = [ "plain-1" ];
+       });
+  flush application;
+  check ~msg:"Block selection mounts selection chrome" (find "row.outliner.selection-chrome" <> -1);
+  check_eq ~msg:"Composer field absent while block selection active" (find "field.composer") (-1);
+  let unselect_before_p2 = unselect_count (App.model application) in
+  let overflow_outliner = find "button.overflow-menu" in
+  let new_page_outliner =
+    descendant_with_identifier renderer overflow_outliner "button.overflow.new-page"
+  in
+  check ~msg:"New page reachable during block selection" (new_page_outliner <> -1);
+  dispatch application (Lui_protocol.Press new_page_outliner);
+  flush application;
+  let m2 = App.model application in
+  check_eq ~msg:"New page clears outliner_selected_block_ids" m2.outliner_selected_block_ids [];
+  check_eq ~msg:"New page clears outliner_selected_task_block_ids"
+    m2.outliner_selected_task_block_ids [];
+  check_eq ~msg:"New page enqueues unselect effect" (unselect_count m2) (unselect_before_p2 + 1);
+  check ~msg:"New page expands composer from block selection" m2.composer_expanded;
+  check_eq ~msg:"Selection chrome clears after New page from block selection"
+    (find "row.outliner.selection-chrome") (-1);
+  check ~msg:"Composer placement mounts from block selection" (find "row.composer.placement" <> -1);
+  check ~msg:"Composer field mounts from block selection" (find "field.composer" <> -1);
+  List.iter
+    (function
+      | Model.OutlinerToolbarEffect (id, "unselect") ->
+        send application (Model.DequeueEffect id);
+        send application (Model.ResolveEffect (id, true, ""))
+      | _ -> ())
+    (App.model application).pending_effects;
+  (* Path 3: Ctrl+N (ExpandComposer) with selected block on pushed subpage route *)
+  send application Model.DismissComposer;
+  let sub_route =
+    {
+      (node_projection "page-1" "page-1" "Subpage Title" [] []) with
+      Model.node_outliner_rows = [ child_row ];
+      node_outliner_selected_block_ids = [ "child-1" ];
+    }
+  in
+  send application (Model.RequestAppNode "page-1");
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         selected_graph_id = Some "work";
+         graph_name = Some "Work";
+         node_routes = [ sub_route ];
+         outliner_rows = [ child_row ];
+         projection_outliner_selected_block_ids = [ "child-1" ];
+       });
+  flush application;
+  check ~msg:"Subpage selection mounts selection chrome" (find "row.outliner.selection-chrome" <> -1);
+  let unselect_before_p3 = unselect_count (App.model application) in
+  send application Model.ExpandComposer;
+  flush application;
+  let m3 = App.model application in
+  check_eq ~msg:"ExpandComposer clears subpage selected block ids" m3.outliner_selected_block_ids [];
+  check ~msg:"ExpandComposer clears route selected block ids"
+    (List.for_all
+       (fun (r : Model.node_projection) ->
+          r.node_outliner_selected_block_ids = [] && r.node_outliner_selected_task_block_ids = [])
+       m3.node_routes);
+  check_eq ~msg:"ExpandComposer enqueues unselect on subpage"
+    (unselect_count m3) (unselect_before_p3 + 1);
+  check_eq ~msg:"Selection chrome clears after ExpandComposer on subpage"
+    (find "row.outliner.selection-chrome") (-1);
+  check ~msg:"Composer placement mounts after ExpandComposer on subpage"
+    (find "row.composer.placement" <> -1);
+  check ~msg:"Composer field mounts after ExpandComposer on subpage"
+    (find "field.composer" <> -1)
 
 let cases =
   [
     case "local-only-mode-hides-cloud-auth-and-settings" local_only_mode_hides_cloud_auth_and_settings;
+    case "kotlin-minimal-epaper-bottom-bar-and-navigation" kotlin_minimal_epaper_bottom_bar_and_navigation;
+    case "kotlin-compact-vs-full-editor-bar-and-unified-overflow" kotlin_compact_vs_full_editor_bar_and_unified_overflow;
+    case "open-search-cancels-active-outliner-editing" open_search_cancels_active_outliner_editing;
+    case "kotlin-search-result-page-overflow-exposes-editor-attachments" kotlin_search_result_page_overflow_exposes_editor_attachments;
+    case "expand-composer-closes-active-search-and-shows-composer" expand_composer_closes_active_search_and_shows_composer;
+    case "kotlin-compact-bottom-bar-reserves-task-date-width-and-falls-back-responsively" kotlin_compact_bottom_bar_reserves_task_date_width_and_falls_back_responsively;
+    case "kotlin-new-page-exits-selection-mode-and-shows-composer" kotlin_new_page_exits_selection_mode_and_shows_composer;
     case "recovered snapshot prunes deleted navigation routes" recovered_snapshot_prunes_deleted_navigation_routes;
     case "recovered snapshot keeps a zoomed search result" recovered_snapshot_keeps_a_zoomed_search_result;
     case "recovered snapshot prunes search beneath an app link" recovered_snapshot_prunes_search_beneath_an_app_link;

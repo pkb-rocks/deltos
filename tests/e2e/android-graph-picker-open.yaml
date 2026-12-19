@@ -22,7 +22,7 @@ appId: rocks.pkb.deltos
       - tapOn: "Unlock"
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "container.bottom.bar"
     timeout: 60000
 - assertVisible:
     id: "button.overflow-menu"

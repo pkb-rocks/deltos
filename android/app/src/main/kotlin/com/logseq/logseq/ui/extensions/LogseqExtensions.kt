@@ -1,9 +1,8 @@
 package com.logseq.logseq.ui.extensions
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -75,8 +74,6 @@ import dev.lui.LuiExtensionProperty
 import dev.lui.LuiExtensionRegistry
 import dev.lui.LuiExtensionValueKind
 import dev.lui.luiThemeColor
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
 
 // Port of the former logseq_extensions.dart — the Logseq-specific
@@ -339,12 +336,9 @@ fun logseqExtensionRegistry(
         val currentSelected by rememberUpdatedState(selected)
         LaunchedEffect(selected) { pendingSelection = null }
         val settledPosition = (pendingSelection ?: selected ?: 0).coerceIn(0, maxOf(0, count - 1)).toFloat()
-        val animatedPosition by animateFloatAsState(
-            targetValue = settledPosition,
-            animationSpec = spring(),
-            label = "bottom-tab-indicator",
-        )
-        val indicatorPosition = dragPosition ?: animatedPosition
+        val indicatorPosition = dragPosition ?: settledPosition
+        val cellHeight = 44.dp
+        val colors = MaterialTheme.colorScheme
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
         val cellWidthPx = with(density) { cellWidth.toPx() }
@@ -356,20 +350,21 @@ fun logseqExtensionRegistry(
             return (horizontal - insetPx) / cellWidthPx - 0.5f
         }
 
-        fun elasticIndex(raw: Float): Float {
-            val clamped = raw.coerceIn(0f, (count - 1).toFloat())
-            val overshoot = ((raw - clamped) * 0.2f).coerceIn(-0.08f, 0.08f)
-            return clamped + overshoot
-        }
+        fun clampedIndex(raw: Float): Float = raw.coerceIn(0f, maxOf(0, count - 1).toFloat())
 
-        LogseqLiquidGlassSurface(shape = CircleShape) {
+        Box(
+            Modifier
+                .clip(CircleShape)
+                .background(colors.surfaceContainerLowest, CircleShape)
+                .border(1.dp, colors.onSurface.copy(alpha = 0.24f), CircleShape),
+        ) {
             Box(
-                Modifier.size(width = cellWidth * count + inset * 2, height = 50.dp + inset * 2)
+                Modifier.size(width = cellWidth * count + inset * 2, height = cellHeight + inset * 2)
                     .selectableGroup()
                     .pointerInput(count, cellWidthPx, insetPx, layoutDirection) {
                         if (count == 0 || cellWidthPx <= 0f) return@pointerInput
                         detectHorizontalDragGestures(
-                            onDragStart = { offset -> dragPosition = elasticIndex(rawIndexAt(offset.x)) },
+                            onDragStart = { offset -> dragPosition = clampedIndex(rawIndexAt(offset.x)) },
                             onDragEnd = {
                                 dragPosition?.let { position ->
                                     val target = position.roundToInt().coerceIn(0, count - 1)
@@ -382,7 +377,7 @@ fun logseqExtensionRegistry(
                             },
                             onDragCancel = { dragPosition = null },
                         ) { change, _ ->
-                            dragPosition = elasticIndex(rawIndexAt(change.position.x))
+                            dragPosition = clampedIndex(rawIndexAt(change.position.x))
                             change.consume()
                         }
                     },
@@ -395,16 +390,13 @@ fun logseqExtensionRegistry(
                     } else {
                         inset + cellWidth * indicatorPosition
                     }
-                    var indicatorModifier = Modifier.offset(x = indicatorX, y = inset)
-                        .size(width = cellWidth, height = 50.dp)
-                        .clip(CircleShape)
-                        .background(selection)
-                    if (dragPosition != null) {
-                        indicatorModifier = indicatorModifier.logseqLiquidGlass(
-                            CircleShape, elevation = 0.dp, showOutline = false,
-                        )
-                    }
-                    Box(indicatorModifier)
+                    Box(
+                        Modifier.offset(x = indicatorX, y = inset)
+                            .size(width = cellWidth, height = cellHeight)
+                            .clip(CircleShape)
+                            .background(selection)
+                            .border(1.dp, colors.onSurface.copy(alpha = 0.28f), CircleShape),
+                    )
                 }
                 Row(Modifier.padding(inset), verticalAlignment = Alignment.CenterVertically) {
                     for (index in 0 until count) {
@@ -414,7 +406,7 @@ fun logseqExtensionRegistry(
                         val active = index == (dragPosition?.roundToInt() ?: pendingSelection ?: selected)
                         val symbol = logseqIconResolver.icon(item.getString(if (active) "selectedImage" else "image"))
                         Box(
-                            modifier = Modifier.size(width = cellWidth, height = 50.dp)
+                            modifier = Modifier.size(width = cellWidth, height = cellHeight)
                                 .clip(CircleShape)
                                 .selectable(selected = active, role = Role.Tab, onClick = { emit("select", "index" to index) })
                                 .testTag("tab.bottom.$name")
@@ -422,11 +414,11 @@ fun logseqExtensionRegistry(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (symbol != null) {
-                                Box(Modifier.size(26.dp)) {
+                                Box(Modifier.size(24.dp)) {
                                     Icon(symbol, contentDescription = null, modifier = Modifier.fillMaxSize(),
                                         tint = if (active) accent else foreground)
                                     if (item.optBoolean("unread")) {
-                                        Box(Modifier.align(Alignment.TopCenter).padding(top = 9.dp).size(4.dp)
+                                        Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(4.dp)
                                             .background(accent, CircleShape).testTag("notifications.unread-dot"))
                                     }
                                 }
@@ -545,7 +537,6 @@ private fun NavigationBoundary(context: LuiExtensionContext) {
         }
     }
     var journalTitle by remember { mutableStateOf<String?>(null) }
-    val hazeState = rememberHazeState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Sidebar navigation uses the whole shell, while note layout uses this pane.
         val width = (LocalSidebarViewportWidth.current ?: maxWidth.value).toInt()
@@ -553,24 +544,13 @@ private fun NavigationBoundary(context: LuiExtensionContext) {
         CompositionLocalProvider(
             dev.lui.LocalLuiSectionTitle provides journalTitle,
             dev.lui.LocalLuiSectionTitleChanged provides { journalTitle = it },
-            LocalLogseqHazeState provides hazeState,
         ) {
             val childIds = context.children
             if (childIds.size == 2) {
-                // Second child is the bottom chrome. Hoist it out of the content
-                // column like iOS's safeAreaInset/overlay so the composer's
-                // internal `grow` props can't starve the journal. Keep the
-                // content viewport full-size even when the core reserves space
-                // for editor chrome; resizing it during IME dismissal moves the
-                // edited block while the keyboard is still animating. Unbounded
-                // height keeps the chrome at natural size without querying
-                // intrinsic measurements unsupported by subcomposed LUI layouts.
-                // Editor chrome needs an opaque container because autocomplete rows are
-                // translucent; otherwise journal text bleeds through above the IME.
                 val chromeHeight = remember { mutableIntStateOf(0) }
                 Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalBottomChromeHeight provides chromeHeight) {
-                        Column(Modifier.fillMaxSize().hazeSource(hazeState, zIndex = 1f)) {
+                        Column(Modifier.fillMaxSize()) {
                             NavigationContent(context, childIds[0], dismissesComposer)
                         }
                     }
@@ -600,13 +580,10 @@ private fun NavigationContent(context: LuiExtensionContext, contentId: Long, dis
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     Box(Modifier.fillMaxSize()) {
-        LocalLogseqHazeState.current?.let { state ->
-            Box(
-                Modifier.fillMaxSize()
-                    .hazeSource(state, zIndex = 0f)
-                    .background(MaterialTheme.colorScheme.background),
-            )
-        }
+        Box(
+            Modifier.fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        )
         context.child(contentId)
         if (dismissesComposer) {
             Box(Modifier.fillMaxSize()
@@ -660,21 +637,11 @@ private fun SearchPresentation(context: LuiExtensionContext) {
         color = MaterialTheme.colorScheme.background) {
         Column {
             Column(Modifier.weight(1f)) {
-                androidx.compose.material3.TopAppBar(
-                    title = { Text(if (depth > 0) title else context.string("status-title") ?: title, maxLines = 1) },
-                    navigationIcon = {
-                        if (depth > 0) IconButton(onClick = { context.emit("back", "count" to 1) },
-                            modifier = Modifier.testTag("button.search.back")) {
-                            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, context.string("back-title") ?: "Back")
-                        }
-                    },
-                    actions = {
-                        if (depth > 0) {
-                            context.children.getOrNull(1)?.let { context.child(it) }
-                            SearchDismissButton(closeTitle, dismiss, Modifier.testTag("button.search.close"))
-                        }
-                    },
-                )
+                if (depth == 0) {
+                    androidx.compose.material3.TopAppBar(
+                        title = { Text(context.string("status-title") ?: title, maxLines = 1) },
+                    )
+                }
                 Box(Modifier.weight(1f)) { context.children.firstOrNull()?.let { context.child(it) } }
             }
             if (depth == 0) {

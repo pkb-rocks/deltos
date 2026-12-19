@@ -234,6 +234,7 @@ let host_action (update : Host_update.host_update) =
   | Open_pdf (uuid, title, path) -> Model.OpenPdf (uuid, title, path)
   | Asset_preview_resolved (title, path) ->
     Model.ResolveAssetPreview (title, path)
+  | Compact_editor_bar compact -> Model.SetCompactEditorBar compact
 
 let apply_host_update kind payload =
   flush_action

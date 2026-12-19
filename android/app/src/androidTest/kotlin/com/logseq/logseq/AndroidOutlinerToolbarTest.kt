@@ -94,7 +94,7 @@ class AndroidOutlinerToolbarTest {
 
     @Test fun editorUsesTheNativeFloatingToolbarContainer() {
         toolbar()
-        ui.onNodeWithTag("toolbar.outliner.editor").assertHeightIsAtLeast(64.dp)
+        ui.onNodeWithTag("toolbar.outliner.editor").assertHeightIsAtLeast(48.dp)
         ui.onNodeWithTag("field.outliner.block.toolbar-block").assertIsFocused()
         capture("editor-toolbar")
     }
@@ -132,18 +132,18 @@ class AndroidOutlinerToolbarTest {
         val hide = ui.onNodeWithTag("button.outliner.editor.hideKeyboard")
         hide.assertIsDisplayed()
         val before = hide.fetchSemanticsNode().boundsInRoot
-        val more = ui.onNodeWithTag("button.outliner.editor.more").assertIsDisplayed()
+        val more = ui.onNodeWithTag("button.overflow-menu").assertIsDisplayed()
         more.performClick()
-        for (action in listOf("camera", "audio", "attachment", "pageReference")) {
+        for (action in listOf("camera", "audio", "attachment")) {
             ui.onNodeWithTag("button.outliner.editor.$action").assertIsDisplayed()
         }
         capture("editor-overflow")
         ui.runOnIdle { events.clear() }
-        ui.onNodeWithTag("button.outliner.editor.pageReference").performClick()
-        ui.onNodeWithTag("button.outliner.editor.pageReference").assertDoesNotExist()
+        ui.onNodeWithTag("button.outliner.editor.camera").performClick()
+        ui.onNodeWithTag("button.outliner.editor.camera").assertDoesNotExist()
         assertEquals(before, hide.fetchSemanticsNode().boundsInRoot)
         ui.runOnIdle {
-            assertEquals(listOf("pageReference"), pendingToolbarActions())
+            assertEquals(listOf("camera"), pendingToolbarActions())
             events.clear()
         }
         hide.performClick()

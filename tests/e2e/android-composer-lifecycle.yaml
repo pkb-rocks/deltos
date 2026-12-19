@@ -9,10 +9,12 @@ appId: rocks.pkb.deltos
     timeout: 30000
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "button.overflow-menu"
     timeout: 30000
 - tapOn:
-    id: "button.composer.expand"
+    id: "button.overflow-menu"
+- tapOn:
+    id: "button.overflow.new-page"
 - assertVisible:
     id: "field.composer"
 - assertVisible:
@@ -48,10 +50,12 @@ appId: rocks.pkb.deltos
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "button.overflow-menu"
     timeout: 30000
 - tapOn:
-    id: "button.composer.expand"
+    id: "button.overflow-menu"
+- tapOn:
+    id: "button.overflow.new-page"
 - assertVisible: "Android E2E preserved draft"
 - assertVisible:
     id: "composer.asset.remove"
@@ -74,10 +78,12 @@ appId: rocks.pkb.deltos
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: "button.composer.expand"
+      id: "button.overflow-menu"
     timeout: 30000
 - tapOn:
-    id: "button.composer.expand"
+    id: "button.overflow-menu"
+- tapOn:
+    id: "button.overflow.new-page"
 - assertNotVisible:
     id: "composer.asset.remove"
 - assertVisible:

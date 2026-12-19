@@ -74,5 +74,6 @@ type host_update =
   | Open_node of string
   | Open_pdf of string * string * string
   | Asset_preview_resolved of string * string
+  | Compact_editor_bar of bool
 
 val decode : string -> string -> (host_update, string) result

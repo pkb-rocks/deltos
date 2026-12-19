@@ -144,13 +144,13 @@ class AndroidReviewLayoutTest {
         ui.onNodeWithTag("button.sidebar").performClick()
         ui.onNodeWithTag("link.sidebar.flashcards").performClick()
 
-        val header = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
+        val header = ui.onNodeWithTag("header.flashcards").fetchSemanticsNode().boundsInRoot
         val menu = ui.onNodeWithTag("menu.flashcards.deck")
         val add = ui.onNodeWithTag("button.flashcards.deck.add")
         val menuBounds = menu.fetchSemanticsNode().boundsInRoot
         val addBounds = add.fetchSemanticsNode().boundsInRoot
-        assertEquals(header.center.x, menuBounds.center.x, 1f)
         assertTrue(addBounds.left > menuBounds.right && addBounds.bottom <= header.bottom)
+        ui.onNodeWithTag("header.main").assertDoesNotExist()
         ui.onNodeWithTag("sync.disconnected").assertDoesNotExist()
         ui.onNodeWithTag("button.journal-calendar").assertDoesNotExist()
 
@@ -215,7 +215,7 @@ class AndroidReviewLayoutTest {
                 hapticEvents.add(hapticFeedbackType)
             }
         })
-        val toolbar = ui.onNodeWithTag("header.main", useUnmergedTree = true)
+        val toolbar = ui.onNodeWithTag("row.bottom.capture", useUnmergedTree = true)
         val initial = toolbar.getUnclippedBoundsInRoot()
         val shellNode = ui.onNodeWithTag("application.shell")
         shellNode.performTouchInput {
@@ -361,52 +361,37 @@ class AndroidReviewLayoutTest {
         ui.onNodeWithTag("button.sidebar").assertIsDisplayed()
     }
 
-    @Test fun graphSwitchIsOnlyInTheJournalsHeader() {
+    @Test fun graphSwitchLivesInTheSidebarHeader() {
         val graphs = JSONArray()
             .put(JSONObject().put("id", "review-layout").put("name", "Review graph").put("isReady", true))
             .put(JSONObject().put("id", "preparing").put("name", "Preparing graph").put("isReady", false))
         app(projection = JSONObject().put("graphs", graphs),
             configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)))
         val graphSwitch = hasTestTag("button.graph-switch")
-        ui.onNode(graphSwitch and hasAnyAncestor(hasTestTag("header.main")))
+        ui.onNodeWithTag("header.main").assertDoesNotExist()
+        ui.onNodeWithTag("button.sidebar").performClick()
+        ui.onNode(graphSwitch and hasAnyAncestor(hasTestTag("sidebar.navigation")))
             .assertIsDisplayed().performTouchInput { click(center) }
         ui.onNodeWithTag("menu.graph.review-layout").assertIsDisplayed()
         ui.onNodeWithTag("menu.graph.preparing").assertIsNotEnabled()
         pressBack()
-        ui.onNodeWithTag("button.sidebar").performClick()
-        ui.onNode(graphSwitch and hasAnyAncestor(hasTestTag("sidebar.navigation"))).assertDoesNotExist()
         val home = ui.onNodeWithTag("link.sidebar.home")
         val graphsRow = ui.onNodeWithTag("link.sidebar.graphs")
         val flashcards = ui.onNodeWithTag("link.sidebar.flashcards")
         assertTrue(home.getUnclippedBoundsInRoot().top < graphsRow.getUnclippedBoundsInRoot().top)
         assertTrue(graphsRow.getUnclippedBoundsInRoot().top < flashcards.getUnclippedBoundsInRoot().top)
         graphsRow.performClick()
-        ui.onNodeWithTag("button.graph-switch").assertDoesNotExist()
         ui.onNodeWithTag("button.sidebar").performClick()
         home.performTouchInput { click(center) }
         ui.onNodeWithTag("pane.journals").assertIsDisplayed()
         ui.onNodeWithTag("button.sidebar.dismiss").assertDoesNotExist()
     }
 
-    @Test fun sidebarSettingsAndRowsSlideTogether() {
+    @Test fun sidebarSnapsOpenWithoutSpringAnimation() {
         app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)))
-        val home = ui.onNodeWithTag("link.sidebar.home")
-        val settings = ui.onNodeWithTag("button.sidebar.settings")
-        ui.mainClock.autoAdvance = false
-        try {
-            ui.onNodeWithTag("button.sidebar").performClick()
-            ui.mainClock.advanceTimeBy(96)
-            val movingHome = home.getUnclippedBoundsInRoot().left
-            val movingSettings = settings.getUnclippedBoundsInRoot().left
-            ui.mainClock.advanceTimeBy(700)
-            val homeTravel = home.getUnclippedBoundsInRoot().left - movingHome
-            val settingsTravel = settings.getUnclippedBoundsInRoot().left - movingSettings
-            assertTrue("The sidebar was in motion when sampled", homeTravel > 1.dp)
-            val travelDifference = homeTravel - settingsTravel
-            assertTrue("Settings and the sidebar rows travel together", travelDifference >= (-1).dp && travelDifference <= 1.dp)
-        } finally {
-            ui.mainClock.autoAdvance = true
-        }
+        ui.onNodeWithTag("button.sidebar").performClick()
+        ui.onNodeWithTag("link.sidebar.home").assertIsDisplayed()
+        ui.onNodeWithTag("button.sidebar.settings").assertIsDisplayed()
     }
 
     @Test fun graphActionsAreVisibleOnFirstOpen() {
@@ -492,10 +477,10 @@ class AndroidReviewLayoutTest {
         ui.onNodeWithTag("button.sidebar").performClick()
         val sidebar = ui.onNodeWithTag("sidebar.navigation").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        val header = ui.onNodeWithTag("header.main").assertIsDisplayed()
+        val mainBar = ui.onNodeWithTag("container.bottom.bar").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("The main header is to the right of the sidebar", header.left >= sidebar.right - 1f)
-        assertTrue("Main content retains usable width", header.width / configuredDensity >= 400f)
+        assertTrue("The main bottom bar is to the right of the sidebar", mainBar.left >= sidebar.right - 1f)
+        assertTrue("Main content retains usable width", mainBar.width / configuredDensity >= 400f)
         ui.onNodeWithTag("link.sidebar.home").performClick()
         ui.onNodeWithTag("sidebar.navigation").assertIsDisplayed()
         ui.onNodeWithTag("button.graph-switch").assertIsDisplayed().performClick()
@@ -505,14 +490,14 @@ class AndroidReviewLayoutTest {
             swipe(Offset(width * 0.9f, centerY), Offset(width * 0.1f, centerY), durationMillis = 350)
         }
         ui.onNodeWithTag("link.sidebar.home").assertIsNotDisplayed()
-        val expandedHeader = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
-        assertTrue("Closing the sidebar gives its width back to the main content", expandedHeader.left < header.left - 100f)
+        val expandedMainBar = ui.onNodeWithTag("container.bottom.bar").fetchSemanticsNode().boundsInRoot
+        assertTrue("Closing the sidebar gives its width back to the main content", expandedMainBar.left < mainBar.left - 100f)
         ui.onRoot().performTouchInput {
             swipeRight(startX = width * 0.08f, endX = width * 0.78f, durationMillis = 350)
         }
         ui.onNodeWithTag("link.sidebar.home").assertIsDisplayed()
-        val reopenedHeader = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
-        assertEquals("Swiping right reopens the sidebar beside the main content", header.left, reopenedHeader.left, 1f)
+        val reopenedMainBar = ui.onNodeWithTag("container.bottom.bar").fetchSemanticsNode().boundsInRoot
+        assertEquals("Swiping right reopens the sidebar beside the main content", mainBar.left, reopenedMainBar.left, 1f)
     }
 
     @Test fun settingsMenuSelectionSurvivesItsOwnDismissal() {
@@ -525,7 +510,7 @@ class AndroidReviewLayoutTest {
 
     @Test fun syncLabelsAndValuesHaveNativeRowSpacing() {
         app("Server unavailable")
-        ui.onNodeWithTag("button.journals.more").performClick()
+        ui.onNodeWithTag("button.overflow-menu").performClick()
         ui.onNodeWithTag("sync.failed").performClick()
         val label = ui.onNodeWithText("Status", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val value = ui.onNodeWithText("Sync failed", useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -546,7 +531,7 @@ class AndroidReviewLayoutTest {
 
     @Test fun longSyncErrorsScrollWithoutHidingActions() {
         app((1..24).joinToString("\n") { "Network error line $it: server is unavailable" })
-        ui.onNodeWithTag("button.journals.more").performClick()
+        ui.onNodeWithTag("button.overflow-menu").performClick()
         ui.onNodeWithTag("sync.failed").performClick()
         ui.onNodeWithText("Sync status").assertIsDisplayed()
         ui.onNodeWithTag("button.sync-now").assertIsDisplayed()

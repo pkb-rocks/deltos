@@ -1,9 +1,6 @@
 package com.logseq.logseq.ui.extensions
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -38,7 +35,6 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,12 +63,8 @@ import dev.lui.LuiExtensionEventSchema
 import dev.lui.LuiExtensionProperty
 import dev.lui.LuiExtensionRegistry
 import dev.lui.LuiExtensionValueKind
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.pow
-import kotlin.math.sqrt
 
 internal val LocalSidebarBlocksMain = compositionLocalOf { false }
 internal val LocalSidebarViewportWidth = compositionLocalOf<Float?> { null }
@@ -117,8 +109,7 @@ private fun SidebarOverlay(context: LuiExtensionContext) {
     val open = context.flag("open")
     val canOpen = context.flag("enabled") && LogseqDialogs.journalCalendar == null
     val dismissLabel = context.string("dismiss-label").orEmpty()
-    val scope = rememberCoroutineScope()
-    val motion = remember { SidebarMotion(open, scope) }
+    val motion = remember { SidebarMotion(open) }
     val sidebarScroll = rememberScrollState()
     val hapticFeedback = LocalHapticFeedback.current
     val latestOpen by rememberUpdatedState(open)
@@ -329,24 +320,15 @@ private fun SidebarHitShield(modifier: Modifier) {
     Box(modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } })
 }
 
-// SwiftUI Spring(duration: 0.30, bounce: 0), with a unit mass.
-private const val SIDEBAR_SPRING_STIFFNESS = 438.65f
-private val sidebarSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = SIDEBAR_SPRING_STIFFNESS,
-)
-
-private class SidebarMotion(open: Boolean, private val scope: CoroutineScope) {
+private class SidebarMotion(open: Boolean) {
     var progress by mutableFloatStateOf(if (open) 1f else 0f)
         private set
     var hasOpened by mutableStateOf(open)
         private set
     var lastOpen = open
     private var target: Float? = progress
-    private var animation: Job? = null
 
     fun beginDrag(): Float {
-        animation?.cancel()
         target = null
         hasOpened = true
         return progress
@@ -361,25 +343,12 @@ private class SidebarMotion(open: Boolean, private val scope: CoroutineScope) {
         }
     }
 
-    fun settle(open: Boolean, velocity: Float = 0f) {
+    fun settle(open: Boolean, @Suppress("UNUSED_PARAMETER") velocity: Float = 0f) {
         val destination = if (open) 1f else 0f
-        if (target == destination) return
-        animation?.cancel()
+        if (target == destination && progress == destination) return
         target = destination
         if (open) hasOpened = true
-        val remaining = destination - progress
-        if (remaining == 0f) return
-        // Stay within the velocity that reaches the target monotonically at critical damping.
-        val velocityLimit = remaining * sqrt(SIDEBAR_SPRING_STIFFNESS)
-        val initialVelocity = velocity.coerceIn(minOf(0f, velocityLimit), maxOf(0f, velocityLimit))
-        animation = scope.launch {
-            animate(
-                initialValue = progress,
-                targetValue = destination,
-                initialVelocity = initialVelocity,
-                animationSpec = sidebarSpring,
-            ) { value, _ -> progress = value.coerceIn(0f, 1f) }
-        }
+        progress = destination
     }
 }
 

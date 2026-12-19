@@ -51,7 +51,17 @@ class MainActivity : ComponentActivity() {
             requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (::runtime.isInitialized && isPhysicalHardwareKeyEvent(event)) {
+            runtime.recordHardwareKeyActivity()
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (::runtime.isInitialized && isPhysicalHardwareKeyEvent(event)) {
+            runtime.recordHardwareKeyActivity()
+        }
         // Unhandled shortcuts also reach a reading view with no focused field.
         val action = editorShortcutAction(event)
         if (::runtime.isInitialized && action != null && runtime.handleEditorShortcut(action)) return true

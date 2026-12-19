@@ -162,7 +162,8 @@ class AndroidOutlinerParityTest {
             ui.onNodeWithTag("list.outliner").performScrollToIndex(9_990)
             ui.waitForIdle()
             ui.onNodeWithText("Block 9990").assertIsDisplayed()
-            ui.onNodeWithTag("title.main").assertTextEquals("Oct 18th, 2026")
+            ui.onNodeWithTag("header.main").assertDoesNotExist()
+            ui.onNodeWithTag("container.bottom.bar").assertIsDisplayed()
             ui.runOnIdle { assertTrue(liveRows.size <= 32) }
             val before = ui.onNodeWithText("Block 9990").fetchSemanticsNode().boundsInRoot.top
             ui.onNodeWithTag("button.outliner.zoom.android-9990.Block 9990").performClick()
@@ -176,7 +177,8 @@ class AndroidOutlinerParityTest {
             ui.onNodeWithText("Block 9990").assertIsNotDisplayed()
             ui.onNodeWithContentDescription("Close search").performClick()
             ui.onNodeWithText("Block 9990").assertIsDisplayed()
-            ui.onNodeWithTag("button.composer.expand").performClick()
+            ui.onNodeWithTag("button.overflow-menu").performClick()
+            ui.onNodeWithTag("button.overflow.new-page").performClick()
             ui.onNodeWithTag("field.composer").assertIsFocused().assertHeightIsAtLeast(56.dp)
         } finally {
             ui.runOnIdle { bridge.close() }
