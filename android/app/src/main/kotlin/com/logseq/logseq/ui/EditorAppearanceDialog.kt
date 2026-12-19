@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.logseq.logseq.EditorAppearance
 import com.logseq.logseq.EditorCursorShape
+import com.logseq.logseq.TypingRedrawThrottle
 import com.logseq.logseq.runtime.LogseqRuntime
 import kotlin.math.abs
 
@@ -292,6 +293,58 @@ internal fun EditorAppearanceDialog(
                 )
             }
         }
+
+        // 5. Typing redraw throttle for e-paper (4-across on wide, 2x2 on medium, 1-column on very narrow)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DeltosDialogSectionHeader(title = strings.typingThrottleSection)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            ) {
+                val rows = when {
+                    maxWidth >= 420.dp -> listOf(TypingRedrawThrottle.entries)
+                    maxWidth >= 220.dp -> listOf(
+                        listOf(TypingRedrawThrottle.Off, TypingRedrawThrottle.Ms120),
+                        listOf(TypingRedrawThrottle.Ms180, TypingRedrawThrottle.Ms250),
+                    )
+                    else -> TypingRedrawThrottle.entries.map { listOf(it) }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rows.forEach { group ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            group.forEach { throttle ->
+                                TypingThrottleOptionCard(
+                                    throttle = throttle,
+                                    label = strings.typingThrottleLabel(throttle),
+                                    selected = value.typingRedrawThrottle == throttle,
+                                    onSelect = { onUpdate(value.copy(typingRedrawThrottle = throttle)) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                text = strings.typingThrottleHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -502,6 +555,7 @@ private fun EditorAppearancePreviewCard(
         "${strings.uiShortLabel} ${strings.formatPercent(uiPercent)}",
         strings.cursorLabel(appearance.cursor),
         if (appearance.blink) strings.cursorBlinkingState else strings.cursorSteadyState,
+        "${strings.typingThrottleShortLabel} ${strings.typingThrottleLabel(appearance.typingRedrawThrottle)}",
     ).joinToString(" · ")
 
     DeltosDialogCard(
@@ -529,7 +583,9 @@ private fun EditorAppearancePreviewCard(
                     fontFeatureSettings = "tnum",
                 ),
                 color = colors.onSurface,
-                modifier = Modifier.align(Alignment.CenterVertically),
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .testTag("label.editor-appearance.summary"),
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -764,6 +820,69 @@ private fun CursorShapeOptionCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun TypingThrottleOptionCard(
+    throttle: TypingRedrawThrottle,
+    label: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val cardShape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val border = when {
+        focused -> BorderStroke(2.dp, colors.primary)
+        selected -> BorderStroke(2.dp, colors.onSurface)
+        else -> BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.22f))
+    }
+    val background = when {
+        selected || focused -> colors.onSurface.copy(alpha = 0.06f)
+        else -> colors.surfaceContainerLowest
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = cardShape,
+        color = background,
+        contentColor = colors.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = border,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(cardShape)
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onSelect,
+                )
+                .testTag("option.editor-typing-throttle.${throttle.id}")
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(8.dp))
+            HighContrastRadioIndicator(selected = selected)
         }
     }
 }

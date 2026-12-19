@@ -30,6 +30,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -180,6 +183,42 @@ class AndroidKeyboardWorkspaceUiTest {
         ui.onNodeWithTag("button.editor-appearance.shortcuts").performClick()
         ui.waitForIdle()
         assertEquals(1, shortcutsOpened)
+    }
+
+    @Test fun editorAppearanceDialogSelectsTypingRedrawThrottleAndUpdatesSummary() {
+        var appearance by mutableStateOf(EditorAppearance())
+        ui.setContent {
+            MaterialTheme {
+                val strings = rememberEditorAppearanceStrings("en")
+                EditorAppearanceDialog(
+                    value = appearance,
+                    strings = strings,
+                    onUpdate = { appearance = it },
+                    onOpenShortcuts = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        ui.waitForIdle()
+        assertEquals(TypingRedrawThrottle.Off, appearance.typingRedrawThrottle)
+        ui.onNodeWithTag("option.editor-typing-throttle.off").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("option.editor-typing-throttle.120ms").performScrollTo().assertIsNotSelected()
+        ui.onNodeWithTag("label.editor-appearance.summary").assertTextContains("Throttle Off", substring = true)
+
+        for (step in listOf(
+            TypingRedrawThrottle.Ms120 to "120 ms",
+            TypingRedrawThrottle.Ms180 to "180 ms",
+            TypingRedrawThrottle.Ms250 to "250 ms",
+            TypingRedrawThrottle.Off to "Off",
+        )) {
+            val (throttle, expectedLabel) = step
+            ui.onNodeWithTag("option.editor-typing-throttle.${throttle.id}").performScrollTo().performClick()
+            ui.waitForIdle()
+            assertEquals(throttle, appearance.typingRedrawThrottle)
+            ui.onNodeWithTag("option.editor-typing-throttle.${throttle.id}").assertIsSelected()
+            ui.onNodeWithTag("label.editor-appearance.summary")
+                .assertTextContains("Throttle $expectedLabel", substring = true)
+        }
     }
 
     @Test fun documentFindBarHandlesQuerySteppingEscapeAndRefocus() {

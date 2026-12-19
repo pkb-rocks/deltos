@@ -197,12 +197,15 @@ class AndroidEditorAppearanceTest {
         }
         try {
             val first = EditorAppearancePreferences(isolated)
-            assertEquals(EditorAppearance(100, EditorCursorShape.BoldLine, false), first.value)
-            val choice = EditorAppearance(170, EditorCursorShape.Block, true, uiPercent = 130)
+            assertEquals(EditorAppearance(100, EditorCursorShape.BoldLine, false, typingRedrawThrottle = TypingRedrawThrottle.Off), first.value)
+            val choice = EditorAppearance(170, EditorCursorShape.Block, true, uiPercent = 130, typingRedrawThrottle = TypingRedrawThrottle.Ms180)
             first.update(choice)
             assertEquals("A fresh preferences owner loads the user's choices", choice, EditorAppearancePreferences(isolated).value)
-            first.update(EditorAppearance(70, EditorCursorShape.Underline, false))
-            assertEquals(EditorAppearance(70, EditorCursorShape.Underline, false), EditorAppearancePreferences(isolated).value)
+            first.update(EditorAppearance(70, EditorCursorShape.Underline, false, typingRedrawThrottle = TypingRedrawThrottle.Ms250))
+            assertEquals(EditorAppearance(70, EditorCursorShape.Underline, false, typingRedrawThrottle = TypingRedrawThrottle.Ms250), EditorAppearancePreferences(isolated).value)
+            isolated.getSharedPreferences("deltos.editor-appearance", Context.MODE_PRIVATE)
+                .edit().putString("typingRedrawThrottle", "future-step").commit()
+            assertEquals(TypingRedrawThrottle.Off, EditorAppearancePreferences(isolated).value.typingRedrawThrottle)
         } finally { base.deleteSharedPreferences("deltos.editor-appearance" + suffix) }
     }
 
